@@ -3058,6 +3058,8 @@ void TC_SS_init_all(	            SS_init_type 		*SS_init,
 			SS_init[iss]  = G_SS_mpe_scp_init_function; 		}
 		else if (strcmp( gv.SS_list[iss], "liq_H26") == 0){
 			SS_init[iss]  = G_SS_igaw_liq_init_function;	}
+		else if (strcmp( gv.SS_list[iss], "liq_W24d") == 0){
+			SS_init[iss]  = G_SS_igad_liq_init_function;	}
 		else if (strcmp( gv.SS_list[iss], "bi_H26") == 0){
 			SS_init[iss]  = G_SS_ig_bi_init_function;	}
 		else if (strcmp( gv.SS_list[iss], "amp_H26") == 0){

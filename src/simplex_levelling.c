@@ -49,6 +49,7 @@ Levelling occurs in two stages:
 #include "toolkit.h"
 #include "PGE_function.h"
 #include "all_solution_phases.h"
+#include "TC_database/DEW_aq_solver.h"
 
 #define SPLX_PEN_PIV 1e-6
 #define SPLX_PEN_N   1e-12
@@ -758,6 +759,15 @@ void generate_pseudocompounds(	int 		 		 ss,
 			}
 		}
 		if (ns_pc == 1 && !ns_project_x(gv, &SS_ref_db[ss], get_ss_pv.xeos_pc)){ continue; }
+		if (SS_ref_db[ss].ns_mode == 5 && DEW_XW_MIN > 0.0){
+			int 	w   = SS_ref_db[ss].n_xeos - 1;
+			double 	xw  = get_ss_pv.xeos_pc[w];
+			if (xw < DEW_XW_MIN && xw < 1.0){
+				double a = (DEW_XW_MIN - xw)/(1.0 - xw);
+				for (int i = 0; i < SS_ref_db[ss].n_xeos; i++){ get_ss_pv.xeos_pc[i] *= (1.0 - a); }
+				get_ss_pv.xeos_pc[w] += a;
+			}
+		}
 
 		G 	= (*SS_objective[ss])(SS_ref_db[ss].n_xeos, get_ss_pv.xeos_pc, 	NULL, &SS_ref_db[ss]);
 
@@ -1228,6 +1238,66 @@ global_variable update_global_info(		bulk_info 	 		 z_b,
 /**
   function to run simplex linear programming with pseudocompounds only
 */	
+
+static void splx_purge_artificial(	bulk_info 	 		 z_b,
+									simplex_data 		*d,
+									global_variable 	 gv,
+									PP_ref 				*PP_ref_db,
+									SS_ref 				*SS_ref_db		){
+	int    n = d->n_Ox;
+	double ntot = 0.0;
+	for (int i = 0; i < n; i++){ ntot += fabs(d->n_vec[i]); }
+	for (int r = 0; r < n; r++){
+		if (d->ph_id_A[r][0] != 0 || !(fabs(d->n_vec[r]) <= 1e-9*(1.0 + ntot))){ continue; }
+		double best[2]  = {INFINITY, INFINITY};
+		int    bt[2]    = {-1, -1}, bi[2] = {-1, -1}, bl[2] = {-1, -1};
+		double B[n], B1[n];
+		for (int pass = 0; pass < 2; pass++){
+			int nmax = (pass == 0) ? gv.len_pp : gv.len_ss;
+			for (int i = 0; i < nmax; i++){
+				int lmax;
+				if (pass == 0){ if (gv.pp_flags[i][0] != 1){ continue; } lmax = 1; }
+				else          { if (SS_ref_db[i].ss_flags[0] != 1){ continue; } lmax = SS_ref_db[i].tot_pc[0]; }
+				for (int l = 0; l < lmax; l++){
+					double g0 = (pass == 0) ? PP_ref_db[i].gbase*PP_ref_db[i].factor : SS_ref_db[i].G_pc[l];
+					for (int j = 0; j < n; j++){
+						B[j] = (pass == 0) ? PP_ref_db[i].Comp[z_b.nzEl_array[j]]*PP_ref_db[i].factor : SS_ref_db[i].comp_pc[l][z_b.nzEl_array[j]];
+					}
+					VecMatMul(B1, d->A1, B, n);
+					double w = B1[r];
+					if (!(fabs(w) > 1e-8)){ continue; }
+					double dG = g0;
+					for (int j = 0; j < n; j++){ dG -= B1[j]*d->g0_A[j]; }
+					int side = (w > 0.0) ? 0 : 1;
+					double ratio = dG/fabs(w);
+					if (ratio < best[side]){ best[side] = ratio; bt[side] = pass; bi[side] = i; bl[side] = l; }
+				}
+			}
+		}
+		int side = (bi[0] >= 0 && (bi[1] < 0 || fabs(best[0]) <= fabs(best[1]))) ? 0 : 1;
+		if (bi[side] < 0){ continue; }
+		int i = bi[side], l = bl[side], pass = bt[side];
+		d->g0_B = (pass == 0) ? PP_ref_db[i].gbase*PP_ref_db[i].factor : SS_ref_db[i].G_pc[l];
+		for (int j = 0; j < n; j++){
+			d->B[j] = (pass == 0) ? PP_ref_db[i].Comp[z_b.nzEl_array[j]]*PP_ref_db[i].factor : SS_ref_db[i].comp_pc[l][z_b.nzEl_array[j]];
+		}
+		VecMatMul(d->B1, d->A1, d->B, n);
+		d->ph2swp            = r;
+		d->n_swp            += 1;
+		d->ph_id_A[r][0]     = (pass == 0) ? 1 : 3;
+		d->ph_id_A[r][1]     = i;
+		d->ph_id_A[r][2]     = 0;
+		d->ph_id_A[r][3]     = (pass == 0) ? 0 : l;
+		d->g0_A[r]           = d->g0_B;
+		for (int j = 0; j < n; j++){ d->A[r + j*n] = d->B[j]; }
+		splx_update_inverse(d, &gv);
+		MatVecMul(d->A1, z_b.bulk_rock_cat, d->n_vec, n);
+		if (gv.verbose == 1){
+			printf(" [LP purge] artificial row %d replaced by %s %s (dual ratio %+.6f, side %d)\n", r, (pass == 0) ? "pure phase" : "PC of", (pass == 0) ? gv.PP_list[i] : gv.SS_list[i], best[side], side);
+		}
+	}
+}
+
 void run_simplex_pseudocompounds(		bulk_info 	 		z_b,
 										simplex_data 		*splx_data,
 										global_variable 	 gv,
@@ -1381,6 +1451,7 @@ void run_initial_guess_levelling(		bulk_info 	 		 z_b,
 										gv,
 										PP_ref_db,
 										SS_ref_db				);
+	splx_purge_artificial(z_b, d, gv, PP_ref_db, SS_ref_db);
 				
 	/* update gamma of SS */
 	update_local_gamma(					d->A1,
@@ -1590,6 +1661,8 @@ void SS_all_pc_init_function(	PC_ref 	*SS_pc_xeos,
 		SS_mpe_pc_init_function(		SS_pc_xeos, iss, "scp", gv		);	}
 		else if (strcmp( name, "liq_H26") == 0){
 		SS_igaw_pc_init_function(		SS_pc_xeos, iss, "liq", gv		);	}
+	else if (strcmp( name, "liq_W24d") == 0){
+		SS_igad_pc_init_function(		SS_pc_xeos, iss, "liq"			);	}
 		else if (strcmp( name, "bi_H26") == 0){
 		SS_igaw_pc_init_function(		SS_pc_xeos, iss, "bi", gv		);	}
 		else if (strcmp( name, "amp_H26") == 0){
@@ -1829,6 +1902,7 @@ void run_simplex_levelling(				bulk_info 	 		 z_b,
 										gv,
 										PP_ref_db,
 										SS_ref_db				);
+	splx_purge_artificial(z_b, (simplex_data *) splx_data, gv, PP_ref_db, SS_ref_db);
 				
 	/* update gamma of SS */
 	update_local_gamma(					d->A1,

@@ -1989,10 +1989,10 @@ mutable struct all_datasets
     n_ss::Cint
     ox::NTuple{14, NTuple{20, Cchar}}
     PP::NTuple{37, NTuple{20, Cchar}}
-    SS::NTuple{67, NTuple{20, Cchar}}
-    verifyPC::NTuple{67, Cint}
-    n_SS_PC::NTuple{67, Cint}
-    SS_PC_stp::NTuple{67, Cdouble}
+    SS::NTuple{68, NTuple{20, Cchar}}
+    verifyPC::NTuple{68, Cint}
+    n_SS_PC::NTuple{68, Cint}
+    SS_PC_stp::NTuple{68, Cdouble}
     PC_df_add::Cdouble
     solver_switch_T::Cdouble
     min_melt_T::Cdouble
@@ -3146,6 +3146,10 @@ end
 
 function ns_eval(gv, SS_ref_db, sf, grad)
     ccall((:ns_eval, libMAGEMin), Cdouble, (global_variable, Ptr{SS_ref}, Ptr{Cdouble}, Ptr{Cdouble}), gv, SS_ref_db, sf, grad)
+end
+
+function NS_dew_hess_terms(d, sf, u, c)
+    ccall((:NS_dew_hess_terms, libMAGEMin), Cvoid, (Ptr{SS_ref}, Ptr{Cdouble}, Ptr{Cdouble}, Ptr{Cdouble}), d, sf, u, c)
 end
 
 function NS_opt_function(gv, SS_ref_db)

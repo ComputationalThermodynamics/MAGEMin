@@ -431,7 +431,7 @@ static atomic_int ds62_placeholder_warned = 0;
 static void warn_ds62_placeholder_phases(	global_variable 	 gv,
 											SS_ref  			*SS_ref_db		){
 
-	static const char *ds62_placeholder_ss[] = {"liq_S26", "liq_G25w", "liqmn_R27", "fl_G25"};
+	static const char *ds62_placeholder_ss[] = {"liq_S26", "liq_G25w", "liqmn_R27", "fl_G25", "liq_W24d"};
 	const int n_placeholder = sizeof(ds62_placeholder_ss) / sizeof(ds62_placeholder_ss[0]);
 
 	if (gv.verbose == -1 || gv.EM_database != 8 || gv.EM_dataset != 62 || strcmp(gv.research_group, "tc") != 0){
@@ -461,6 +461,33 @@ static void warn_ds62_placeholder_phases(	global_variable 	 gv,
 	fprintf(stderr, " These models are calibrated for ds633+ and rely on liquid end-members (eskL, hemL, ruL) absent from ds62;\n");
 	fprintf(stderr, " ds633 placeholder values are used for them. Results involving these phases are not thermodynamically consistent.\n");
 	fprintf(stderr, " Deactivate them, or use dataset ds633 or newer. (This warning is printed once per session.)\n\n");
+}
+
+
+static atomic_int ksL_placeholder_warned = 0;
+
+static void warn_ksL_placeholder_phase(	global_variable 	 gv,
+										SS_ref  			*SS_ref_db		){
+
+	if (gv.verbose == -1 || gv.EM_dataset == 636 || strcmp(gv.research_group, "tc") != 0){
+		return;
+	}
+	const char *liq_name = (gv.EM_database == 8) ? "liq_W24d" : (gv.EM_database == 3) ? "liq" : NULL;
+	if (liq_name == NULL || atomic_load_explicit(&ksL_placeholder_warned, memory_order_relaxed) != 0){
+		return;
+	}
+
+	int active = 0;
+	for (int iss = 0; iss < gv.len_ss; iss++){
+		if (SS_ref_db[iss].ss_flags[0] == 1 && strcmp(gv.SS_list[iss], liq_name) == 0){ active = 1; break; }
+	}
+	if (active == 0 || atomic_exchange_explicit(&ksL_placeholder_warned, 1, memory_order_relaxed) != 0){
+		return;
+	}
+	fprintf(stderr, "\n MAGEMin WARNING: solution phase %s active with dataset ds%d.\n", liq_name, gv.EM_dataset);
+	fprintf(stderr, " This model relies on the liquid end-member ksL, which is only available in ds636;\n");
+	fprintf(stderr, " ds636 placeholder values are used for it. Results involving this phase are not thermodynamically consistent.\n");
+	fprintf(stderr, " Deactivate it, or use dataset ds636. (This warning is printed once per session.)\n\n");
 }
 
 
@@ -566,6 +593,7 @@ static void warn_ds62_placeholder_phases(	global_variable 	 gv,
 	}
 
 	warn_ds62_placeholder_phases(gv, SS_ref_db);
+	warn_ksL_placeholder_phase(gv, SS_ref_db);
 
 	/****************************************************************************************/
 	/**                                   LEVELLING                                        **/
@@ -711,7 +739,7 @@ static void warn_ds62_placeholder_phases(	global_variable 	 gv,
 				gv.n_ss_array[cp[i].id] += 1;
 				if (strcmp( gv.SS_list[cp[i].id], "liq")  == 0
 				 || strcmp( gv.SS_list[cp[i].id], "liq_W14") == 0 || strcmp( gv.SS_list[cp[i].id], "liq_G16") == 0
-				 || strcmp( gv.SS_list[cp[i].id], "liq_G25w") == 0 || strcmp( gv.SS_list[cp[i].id], "liqmn_R27") == 0 || strcmp( gv.SS_list[cp[i].id], "liq_S26") == 0){
+				 || strcmp( gv.SS_list[cp[i].id], "liq_G25w") == 0 || strcmp( gv.SS_list[cp[i].id], "liqmn_R27") == 0 || strcmp( gv.SS_list[cp[i].id], "liq_S26") == 0 || strcmp( gv.SS_list[cp[i].id], "liq_W24d") == 0){
 					ig_liq += cp[i].ss_n;
 					n_liq  += 1;
 				}
@@ -1281,9 +1309,9 @@ global_variable SetupDatabase(			global_variable 	 gv,
 		else if (strcmp(gv.db, "igad") 	== 0){
 			gv.EM_database = 3;
 		}
-		// else if (strcmp(gv.db, "igaw") 	== 0){
-		// 	gv.EM_database = 10;
-		// }
+		else if (strcmp(gv.db, "igaw") 	== 0){
+			gv.EM_database = 10;
+		}
 		else if (strcmp(gv.db, "um") 	== 0){
 			gv.EM_database = 4;
 		}
