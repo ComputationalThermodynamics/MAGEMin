@@ -620,9 +620,9 @@ end
 
     tol = 1e-3
     @test out_TE.liq_wt_norm ≈ 0.36786183037028913 rtol=tol
-    @test out_TE.Cliq[1]     ≈ 15.4158              rtol=tol
-    @test out_TE.Cliq[2]     ≈ 9.50138             rtol=tol
-    @test out_TE.Cliq[27]    ≈ 5.81654              rtol=tol
+    @test out_TE.Cliq[1]     ≈ 10.7017              rtol=tol
+    @test out_TE.Cliq[2]     ≈ 6.97097              rtol=tol
+    @test out_TE.Cliq[27]    ≈ 2.63904              rtol=tol
 end
 
 
@@ -1159,7 +1159,7 @@ end
     T           =   400.0
     out         =   point_wise_minimization(P,T, data);
     Finalize_MAGEMin(data)
-    @test sort(out.ph) == sort(["amp", "atg", "chl", "fl", "hem", "pyr", "spi", "ta"])
+    @test sort(out.ph) == sort(["DEW", "amp", "atg", "chl", "hem", "pyr", "ta"])
 end
 
 
@@ -1449,7 +1449,7 @@ end
     excl                    = exclude_DEW_species("all", "H4SiO4")
     @test length(excl)      == 1
     @test excl[1].dtb       == 8    # "all"
-    @test excl[1].ss_ids    == 44   # DEW_S24's position in "all"'s solution-phase list
+    @test excl[1].ss_ids    == 45   # DEW_S24's position in "all"'s solution-phase list
     @test excl[1].n_Gs      == 1
     @test excl[1].em_ids    == [38]
     @test excl[1].dG        == reshape([1.0e6, 0.0, 0.0], 1, 3)

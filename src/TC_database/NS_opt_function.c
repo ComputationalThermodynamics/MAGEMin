@@ -25,6 +25,8 @@
 #include "objective_functions.h"
 #include "NLopt_opt_function.h"
 #include "NS_opt_function.h"
+#include "DEW_aq_solver.h"
+#include "TC_gem_function.h"
 #include "../face_function.h"
 #include "../SB_database/sb_objective_functions.h"
 #include "../BR_database/br_objective_functions.h"
@@ -37,6 +39,19 @@
 #define NS_FIX_TOL 			1e-12
 #define NS_ABSENT_EPS 		1e-12
 #define NS_SKIP_MAX 		3
+#define NS_DEW_EPS 			1e-14
+#define NS_DEW_MIX_THR 		0.5
+#define NS_DEW_TDEC 		1e-10
+
+static void ns_reduce_dew(		global_variable 	 gv,
+								SS_ref 				*d				);
+static int ns_init_phase_dew(	global_variable 	 gv,
+								SS_ref 				*d				);
+static int ns_minimize_dew(		global_variable 	 gv,
+								SS_ref 				*d				);
+static double ns_lb(			SS_ref 				*d,
+								int 				 i,
+								double 				 eps_b			);
 
 static int ns_n_samp(	SS_ref *d	){
 	return 2*d->n_em + NS_N_SAMP_ADD;
@@ -120,7 +135,7 @@ double ns_x_of_sf(			global_variable 	 gv,
 	int 	n_x  = d->n_xeos;
 	int 	n_em = d->n_em;
 
-	if (d->ns_mode == 4){
+	if (d->ns_mode == 4 || d->ns_mode == 5){
 		for (int j = 0; j < n_x; j++){ d->ns_x[j] = sf[j]; }
 		return 0.0;
 	}
@@ -152,7 +167,7 @@ double ns_x_of_sf(			global_variable 	 gv,
 
 static double ns_p_residual(	SS_ref 		*d				){
 	double res = 0.0;
-	if (d->ns_mode == 4){ return 0.0; }
+	if (d->ns_mode == 4 || d->ns_mode == 5){ return 0.0; }
 	if (d->ns_mode == 2){
 		for (int i = 0; i < d->ns_nc; i++){
 			double r = fabs(d->sf[i] - d->ns_sft[i]);
@@ -183,14 +198,14 @@ double ns_eval(				global_variable 	 gv,
 	if (grad != NULL && d->ns_fd == 1){ return ns_eval_fd(gv, d, sf, grad); }
 
 	ns_x_of_sf(gv, d, sf);
-	int 	pgrad = (d->ns_mode == 2 || d->ns_mode == 4 || (d->ns_mode == 1 && d->ns_p2x == NULL));
+	int 	pgrad = (d->ns_mode == 2 || d->ns_mode == 4 || d->ns_mode == 5 || (d->ns_mode == 1 && d->ns_p2x == NULL));
 	double G = d->ns_obj(n_x, d->ns_x, (grad != NULL && pgrad) ? d->ns_w : NULL, d);
 	if (!(ns_p_residual(d) <= NS_RES_TOL)){ return NAN; }
 	if (d->ns_mode == 3){
 		for (int i = 0; i < n_sf; i++){ if (d->sf[i] < -1e-12){ return NAN; } }
 	}
 
-	if (grad != NULL && d->ns_mode == 4){
+	if (grad != NULL && (d->ns_mode == 4 || d->ns_mode == 5)){
 		for (int i = 0; i < n_sf; i++){ grad[i] = d->ns_w[i]; }
 	}
 	else if (grad != NULL && d->ns_mode == 2){
@@ -502,6 +517,10 @@ static void ns_reduce_phase(	global_variable 	 gv,
 			printf(" NS: solution phase model not eligible for nullspace minimization (NLopt only)\n");
 		}
 	}
+	if (d->ns_mode == 5){
+		ns_reduce_dew(gv, d);
+		return;
+	}
 	d->ns_absent = (gv.ss_solver > 0 && gv.solver == 0) ? ns_has_absent(gv, z_b, d) : 0;
 	if (d->ns_mode == 4 && gv.ss_solver > 0 && gv.solver == 0 && d->ns_ok_init == 1){
 		for (int k = 0; k < d->n_em; k++){
@@ -659,7 +678,7 @@ static void ns_start_sf(	global_variable 	 gv,
 	double 	 r[n_sf];
 
 	d->ns_obj(d->n_xeos, d->iguess, NULL, d);
-	for (int i = 0; i < n_sf; i++){ sfi[i] = (d->ns_mode == 3 || d->ns_mode == 4) ? ((i < d->n_em) ? d->p[i] : 0.0) : d->sf[i]; }
+	for (int i = 0; i < n_sf; i++){ sfi[i] = (d->ns_mode == 3 || d->ns_mode == 4 || d->ns_mode == 5) ? ((i < d->n_em) ? d->p[i] : 0.0) : d->sf[i]; }
 	for (int i = 0; i < n_sf; i++){ r[i] = sfi[i] - d->ns_sf0[i]; }
 	ns_proj(d, d->ns_N0, d->ns_n_dir0, r, sf);
 	for (int i = 0; i < n_sf; i++){
@@ -671,8 +690,9 @@ static void ns_start_sf(	global_variable 	 gv,
 	double lo    = 10.0*eps_b;
 	for (int i = 0; i < n_sf; i++){
 		if (d->ns_sf_state[i] == 1){ continue; }
-		if (sf[i] < lo && d->ns_sfc[i] > sf[i]){
-			double t = (lo - sf[i])/(d->ns_sfc[i] - sf[i]);
+		double loi = (d->ns_mode == 5) ? fmax(lo, 1.5*ns_lb(d, i, eps_b)) : lo;
+		if (sf[i] < loi && d->ns_sfc[i] > sf[i]){
+			double t = (loi - sf[i])/(d->ns_sfc[i] - sf[i]);
 			if (t > theta){ theta = t; }
 		}
 		double hi = d->ns_ub[i] - 10.0*eps_b;
@@ -782,18 +802,19 @@ static int ns_minimize(		global_variable 	 gv,
 
 				double t  = 1.0;
 				for (int i = 0; i < n_sf; i++){ d->ns_trial[i] = sf[i] - t*scale*dsf[i]; }
-				double G1 = ns_eval(gv, d, d->ns_trial, NULL);
+				double *lg = (d->ns_fd == 1) ? NULL : d->ns_g;
+				double G1 = ns_eval(gv, d, d->ns_trial, lg);
 				int    ls = 0;
 				while ((G1 > G + gv.ns_alpha*t*stp || isnan(G1)) && ls < 60){
 					t  *= beta;
 					ls += 1;
 					for (int i = 0; i < n_sf; i++){ d->ns_trial[i] = sf[i] - t*scale*dsf[i]; }
-					G1 = ns_eval(gv, d, d->ns_trial, NULL);
+					G1 = ns_eval(gv, d, d->ns_trial, lg);
 				}
 				if (isnan(G1)){ return 103; }
 				for (int i = 0; i < n_sf; i++){ sf[i] = d->ns_trial[i]; }
 
-				double Gn = ns_eval(gv, d, sf, d->ns_g);
+				double Gn = (lg == NULL) ? ns_eval(gv, d, sf, d->ns_g) : G1;
 				if (isnan(Gn) || isinf(Gn)){ return 103; }
 				ns_zgrad(d, n_dir, d->ns_g, gz1);
 
@@ -971,6 +992,25 @@ static int ns_out_clamp(		global_variable 	 gv,
 	return 1;
 }
 
+static int ns_out_pinned(		global_variable 	 gv,
+								SS_ref 				*d				){
+	int 	n_x = d->n_xeos;
+
+	if (d->ns_mode == 4 || d->ns_n_dir0 != 0){ return 0; }
+	ns_x_of_sf(gv, d, d->ns_sf);
+	for (int j = 0; j < n_x; j++){
+		double v = d->ns_x[j];
+		if (d->bounds_ref[j][1] - d->bounds_ref[j][0] <= 1e-14){ v = d->bounds_ref[j][0]; }
+		else if (isnan(v)){ return 0; }
+		else if (v < d->bounds_ref[j][0] - 1e-9 || v > d->bounds_ref[j][1] + 1e-9){ return 0; }
+		if (v < d->bounds_ref[j][0]){ v = d->bounds_ref[j][0]; }
+		if (v > d->bounds_ref[j][1]){ v = d->bounds_ref[j][1]; }
+		d->xeos[j] = v;
+	}
+	d->df = d->ns_obj(n_x, d->xeos, NULL, d);
+	return (!isnan(d->df) && !isinf(d->df) && ns_p_residual(d) <= ((d->ns_absent == 1) ? 2.0*gv.bnd_val : 1e-8));
+}
+
 int ns_project_x(				global_variable 	 gv,
 								SS_ref 				*d,
 								double 				*x				){
@@ -1013,15 +1053,19 @@ SS_ref NS_opt_function(		global_variable 	 gv,
 	}
 
 	int 	n_x = d->n_xeos;
+	if (d->ns_mode == 5){
+		gv.ns_eps_bnd = NS_DEW_EPS;
+		gv.ns_eps     = 2.0*NS_DEW_EPS;
+	}
 	for (int j = 0; j < n_x; j++){
 		d->ns_x0[j]     = d->iguess[j];
 		d->bounds[j][0] = d->bounds_ref[j][0] - 1.0;
 		d->bounds[j][1] = d->bounds_ref[j][1] + 1.0;
 	}
 
-	int 	status = ns_minimize(gv, d);
+	int 	status = (d->ns_mode == 5) ? ns_minimize_dew(gv, d) : ns_minimize(gv, d);
 
-	if (status == 3 && !ns_out_fit(gv, d) && !(d->ns_absent == 1 && ns_out_clamp(gv, d))){ status = 103; }
+	if (status == 3 && !ns_out_fit(gv, d) && !(d->ns_absent == 1 && ns_out_clamp(gv, d)) && !ns_out_pinned(gv, d)){ status = 103; }
 	if (status != 3 && d->ns_absent == 1){
 		for (int j = 0; j < n_x; j++){ d->xeos[j] = d->ns_x0[j]; }
 		d->df = d->ns_obj(n_x, d->xeos, NULL, d);
@@ -1220,6 +1264,440 @@ static int ns_check_gradient(	global_variable 	 gv,
 	return 1;
 }
 
+static double ns_lb(			SS_ref 				*d,
+								int 				 i,
+								double 				 eps_b			){
+	if (d->ns_mode == 5 && i == d->ns_nc - 1){ return fmax(eps_b, DEW_XW_MIN); }
+	return eps_b;
+}
+
+static int ns_dew_active(	SS_ref 				*d,
+							int 				*act			){
+	int 	n    = d->n_em;
+	int 	w    = n - 1;
+	int 	hp   = 0;
+	int 	hm   = 0;
+	int 	na   = 0;
+	for (int i = 0; i < n; i++){ act[i] = (i == w) || (d->gbase[i] < 1.0e5); }
+	for (int i = 0; i < w; i++){
+		if (act[i] && d->mat_phi[i] > 0.0){ hp = 1; }
+		if (act[i] && d->mat_phi[i] < 0.0){ hm = 1; }
+	}
+	for (int i = 0; i < w; i++){
+		if (act[i] && ((d->mat_phi[i] > 0.0 && !hm) || (d->mat_phi[i] < 0.0 && !hp))){ act[i] = 0; }
+		na += act[i];
+	}
+	return na + 1;
+}
+
+static void ns_dew_interior(	SS_ref 				*d,
+								const int 			*act,
+								double 				 frac,
+								double 				 floor_inact,
+								double 				*x				){
+	int 	n   = d->n_em;
+	int 	w   = n - 1;
+	double 	sp  = 0.0;
+	double 	sm  = 0.0;
+	double 	tot = 0.0;
+	for (int i = 0; i < w; i++){
+		if (!act[i]){ continue; }
+		if (d->mat_phi[i] > 0.0){ sp += d->mat_phi[i]; }
+		if (d->mat_phi[i] < 0.0){ sm -= d->mat_phi[i]; }
+	}
+	for (int i = 0; i < w; i++){
+		x[i] = 0.0;
+		if (!act[i]){ continue; }
+		x[i] = (d->mat_phi[i] < 0.0 && sm > 0.0) ? sp/sm : 1.0;
+		tot += x[i];
+	}
+	for (int i = 0; i < w; i++){
+		x[i] = (tot > 0.0) ? frac*x[i]/tot : 0.0;
+		if (!act[i]){ x[i] = floor_inact; }
+	}
+	double s = 0.0;
+	for (int i = 0; i < w; i++){ s += x[i]; }
+	x[w] = 1.0 - s;
+}
+
+static int ns_dew_basis(		SS_ref 				*d,
+								const int 			*act			){
+	int 	n  = d->n_em;
+	int 	ni = 0;
+	for (int i = 0; i < n; i++){ ni += !act[i]; }
+	int 	m  = 2 + ni;
+	for (int i = 0; i < n; i++){
+		for (int r = 0; r < m; r++){ d->ns_svdA[r + i*m] = 0.0; }
+		d->ns_svdA[0 + i*m] = 1.0;
+		d->ns_svdA[1 + i*m] = d->mat_phi[i];
+	}
+	int 	r = 2;
+	for (int i = 0; i < n; i++){
+		if (act[i]){ continue; }
+		d->ns_svdA[r + i*m] = 1.0;
+		r += 1;
+	}
+	if (ns_svd(d, m, n) != 0){ return 0; }
+	int 	rk = ns_rank(d, m, n);
+	int 	nd = n - rk;
+	for (int i = 0; i < n; i++){
+		for (int k = 0; k < nd; k++){ d->ns_N0[i][k] = act[i] ? d->ns_svdVt[(rk + k) + i*n] : 0.0; }
+	}
+	d->ns_n_dir0 = nd;
+	return 1;
+}
+
+static int ns_init_phase_dew(	global_variable 	 gv,
+								SS_ref 				*d				){
+	int 	n      = d->n_em;
+	int 	n_samp = ns_n_samp(d);
+	int 	act[n];
+
+	if (d->n_xeos != n || n < 3){ return 0; }
+	for (int e = 0; e < n; e++){
+		for (int i = 0; i < n; i++){ d->ns_V[e][i] = (i == e) ? 1.0 : 0.0; }
+	}
+	for (int i = 0; i <= n; i++){
+		for (int e = 0; e < n; e++){ d->ns_M[i][e] = (i == e) ? 1.0 : 0.0; }
+	}
+	ns_dew_active(d, act);
+	if (!ns_dew_basis(d, act)){ return 0; }
+	for (int q = 0; q < n_samp; q++){
+		ns_dew_interior(d, act, 0.02 + 0.2*(double)q/(double)n_samp, 1e-9, &d->ns_S[q*n]);
+	}
+	for (int j = 0; j < n; j++){
+		d->ns_bsave[2*j]     = d->bounds[j][0];
+		d->ns_bsave[2*j + 1] = d->bounds[j][1];
+		d->bounds[j][0]      = -1.0e3;
+		d->bounds[j][1]      =  1.0e3;
+	}
+	for (int e = 0; e < n; e++){
+		d->ns_gb[e]  = d->gb_lvl[e];
+		d->gb_lvl[e] = d->gbase[e];
+	}
+	d->ns_fd     = 0;
+	d->ns_absent = 0;
+	if (!ns_check_gradient(gv, d)){ d->ns_fd = 1; }
+	for (int e = 0; e < n; e++){ d->gb_lvl[e] = d->ns_gb[e]; }
+	for (int j = 0; j < n; j++){
+		d->bounds[j][0] = d->ns_bsave[2*j];
+		d->bounds[j][1] = d->ns_bsave[2*j + 1];
+	}
+	for (int i = 0; i < n; i++){ d->ns_ub[i] = 1.0; }
+	d->ns_n_em_act = -1;
+	return 1;
+}
+
+static void ns_reduce_dew(		global_variable 	 gv,
+								SS_ref 				*d				){
+	int 	n = d->n_em;
+	int 	act[n];
+
+	d->ns_absent = 0;
+	if (d->ns_ok_init != 1 || d->ss_flags[0] == 0){ d->ns_ok = 0; return; }
+	ns_dew_active(d, act);
+	int 	same = (d->ns_n_em_act == n);
+	for (int i = 0; i < n && same; i++){ if (d->ns_em_act[i] != act[i]){ same = 0; } }
+	if (same){
+		d->ns_ok = (d->ns_n_dir0 > 0);
+		return;
+	}
+	d->ns_n_em_act = n;
+	for (int i = 0; i < n; i++){ d->ns_em_act[i] = act[i]; }
+	if (!ns_dew_basis(d, act)){
+		d->ns_ok       = 0;
+		d->ns_n_em_act = -1;
+		return;
+	}
+	for (int i = 0; i < n; i++){
+		d->ns_sf0[i]      = (i == n - 1) ? 1.0 : 0.0;
+		d->ns_sf_state[i] = act[i] ? 0 : 1;
+	}
+	ns_dew_interior(d, act, 1e-3, 0.0, d->ns_sfc);
+	d->ns_ok = (d->ns_n_dir0 > 0);
+}
+
+static void ns_dew_hess_terms(	SS_ref 				*d,
+								const double 		*sf,
+								double 				*u,
+								double 				*c				){
+	int 	n   = d->ns_nc;
+	int 	w   = n - 1;
+	double 	Mw  = 18.01528/1000.0;
+	double 	RT  = d->R*d->T;
+	double 	Wk  = sf[w]*Mw;
+	double 	S2  = 0.0;
+	for (int i = 0; i < w; i++){ S2 += d->mat_phi[i]*d->mat_phi[i]*sf[i]; }
+	double 	Is  = (Wk > 0.0) ? S2/(2.0*Wk) : 0.0;
+	double 	Ag  = DEW_Agamma(d->T, d->P*1000.0, d->densityW);
+	double 	Bg  = DEW_Bgamma(d->T, d->P*1000.0, d->densityW);
+	for (int i = 0; i < w; i++){ u[i] = 0.5*d->mat_phi[i]*d->mat_phi[i]; }
+	u[w] = -Mw*Is;
+	*c   = (Is > 1e-20 && Wk > 0.0) ? RT*DEW_phi2(Is, Ag, Bg)/Wk : 0.0;
+}
+
+void NS_dew_hess_terms(			SS_ref 				*d,
+								const double 		*sf,
+								double 				*u,
+								double 				*c				){
+	ns_dew_hess_terms(d, sf, u, c);
+}
+
+static int ns_dew_newton(		SS_ref 				*d,
+								const double 		*sf,
+								const double 		*g,
+								double 				*dsf			){
+	int 	n   = d->ns_nc;
+	double 	RT  = d->R*d->T;
+	double 	u[n], c, iD[n], yg[n], y1[n], yz[n];
+	int 	F[n];
+
+	ns_dew_hess_terms(d, sf, u, &c);
+	double 	q = 0.0;
+	for (int i = 0; i < n; i++){
+		F[i]  = (d->ns_sf_state[i] == 0 && sf[i] > 0.0);
+		iD[i] = F[i] ? sf[i]/RT : 0.0;
+		q    += iD[i]*u[i]*u[i];
+	}
+	if (!(1.0 + c*q > 1e-8)){ c = 0.0; }
+	double 	den = 1.0 + c*q;
+	double 	sg = 0.0, s1 = 0.0, sz = 0.0;
+	for (int i = 0; i < n; i++){
+		if (!F[i]){ continue; }
+		sg += u[i]*iD[i]*g[i];
+		s1 += u[i]*iD[i];
+		sz += u[i]*iD[i]*d->mat_phi[i];
+	}
+	for (int i = 0; i < n; i++){
+		if (!F[i]){ yg[i] = y1[i] = yz[i] = 0.0; continue; }
+		double w = c*iD[i]*u[i]/den;
+		yg[i] = iD[i]*g[i]           - w*sg;
+		y1[i] = iD[i]                - w*s1;
+		yz[i] = iD[i]*d->mat_phi[i]  - w*sz;
+	}
+	double 	m11 = 0.0, m12 = 0.0, m21 = 0.0, m22 = 0.0, b1 = 0.0, b2 = 0.0;
+	for (int i = 0; i < n; i++){
+		if (!F[i]){ continue; }
+		m11 += y1[i];
+		m12 += yz[i];
+		m21 += d->mat_phi[i]*y1[i];
+		m22 += d->mat_phi[i]*yz[i];
+		b1  += yg[i];
+		b2  += d->mat_phi[i]*yg[i];
+	}
+	double 	l1 = 0.0, l2 = 0.0;
+	double 	det = m11*m22 - m12*m21;
+	if (fabs(m22) > 0.0 && fabs(det) > 1e-14*fabs(m11*m22)){
+		l1 = ( m22*b1 - m12*b2)/det;
+		l2 = (-m21*b1 + m11*b2)/det;
+	}
+	else if (fabs(m11) > 0.0){
+		l1 = b1/m11;
+	}
+	else{ return 0; }
+	for (int i = 0; i < n; i++){
+		dsf[i] = F[i] ? yg[i] - l1*y1[i] - l2*yz[i] : 0.0;
+		if (!isfinite(dsf[i])){ return 0; }
+	}
+	return 1;
+}
+
+static int ns_dew_mix_t(			global_variable 	 gv,
+								SS_ref 				*d,
+								const double 		*sf,
+								const double 		*dsf,
+								double 				 lb,
+								double 				 thr,
+								double 				 t,
+								double 				 G,
+								double 				*G1				){
+	int 	n   = d->ns_nc;
+	double 	*T  = d->ns_trial;
+	int 	nD  = 0;
+	for (int i = 0; i < n; i++){
+		if (d->ns_sf_state[i] != 0){ T[i] = sf[i]; continue; }
+		double lbi = ns_lb(d, i, lb);
+		double xl  = sf[i] - t*dsf[i];
+		if (dsf[i] > 0.0 && (xl < 0.1*sf[i] || xl < 2.0*lbi) && sf[i] < thr && i != n - 1){
+			T[i] = (sf[i] <= 1.0000001*lbi) ? sf[i] : fmax(sf[i]*exp(-t*dsf[i]/sf[i]), lbi);
+			nD  += 1;
+		}
+		else{
+			if (xl < 2.0*lbi || xl > d->ns_ub[i]){ return -1; }
+			T[i] = xl;
+		}
+	}
+	if (nD == 0){ return -2; }
+	double 	r1 = 1.0, r2 = 0.0, a11 = 0.0, a12 = 0.0, a22 = 0.0;
+	for (int i = 0; i < n; i++){
+		r1 -= T[i];
+		r2 -= d->mat_phi[i]*T[i];
+		if (d->ns_sf_state[i] != 0){ continue; }
+		a11 += T[i];
+		a12 += d->mat_phi[i]*T[i];
+		a22 += d->mat_phi[i]*d->mat_phi[i]*T[i];
+	}
+	double 	al = 0.0, be = 0.0;
+	double 	det = a11*a22 - a12*a12;
+	if (a22 > 0.0 && det > 1e-12*a11*a22){
+		al = ( a22*r1 - a12*r2)/det;
+		be = (-a12*r1 + a11*r2)/det;
+	}
+	else{
+		if (!(a11 > 0.0) || fabs(r2) > 1e-14){ return -1; }
+		al = r1/a11;
+	}
+	for (int i = 0; i < n; i++){
+		if (d->ns_sf_state[i] != 0){ continue; }
+		double fct = 1.0 + al + be*d->mat_phi[i];
+		if (fct < 0.1){ return -1; }
+		T[i] = fmax(T[i]*fct, ns_lb(d, i, lb));
+	}
+	*G1 = ns_eval(gv, d, T, (d->ns_fd == 1) ? NULL : d->ns_g);
+	if (!(isfinite(*G1) && *G1 < G)){ return -1; }
+	return 1;
+}
+
+static int ns_dew_mix(			global_variable 	 gv,
+								SS_ref 				*d,
+								const double 		*sf,
+								const double 		*dsf,
+								double 				 lb,
+								double 				 G,
+								double 				*G1				){
+	double 	thr = NS_DEW_MIX_THR;
+	double 	t   = 1.0;
+	for (int k = 0; k < 12; k++){
+		int r = ns_dew_mix_t(gv, d, sf, dsf, lb, thr, t, G, G1);
+		if (r == 1){ return 1; }
+		if (r == -2){ return 0; }
+		t *= 0.5;
+	}
+	return 0;
+}
+
+static void ns_dew_mult(		SS_ref 				*d,
+								const double 		*sf,
+								const double 		*g,
+								double 				*l1,
+								double 				*l2				){
+	int 	n   = d->ns_nc;
+	double 	a11 = 0.0, a12 = 0.0, a22 = 0.0, b1 = 0.0, b2 = 0.0;
+	for (int i = 0; i < n; i++){
+		if (d->ns_sf_state[i] != 0){ continue; }
+		double w = sf[i], z = d->mat_phi[i];
+		a11 += w;     a12 += w*z;     a22 += w*z*z;
+		b1  += w*g[i]; b2 += w*z*g[i];
+	}
+	double det = a11*a22 - a12*a12;
+	if (a22 > 0.0 && det > 1e-12*a11*a22){
+		*l1 = ( a22*b1 - a12*b2)/det;
+		*l2 = (-a12*b1 + a11*b2)/det;
+	}
+	else{
+		*l1 = (a11 > 0.0) ? b1/a11 : 0.0;
+		*l2 = 0.0;
+	}
+}
+
+static int ns_minimize_dew(		global_variable 	 gv,
+								SS_ref 				*d				){
+	int 	 n     = d->ns_nc;
+	double 	*sf    = d->ns_sf;
+	double 	*g     = d->ns_g;
+	double 	*dsf   = d->ns_pk;
+	double 	 eps_b = gv.ns_eps_bnd;
+	double 	 tdec  = NS_DEW_TDEC;
+	int 	 ite   = 0;
+	int 	 n_rel = 0;
+	int 	 conv  = 0;
+	double 	*lg    = (d->ns_fd == 1) ? NULL : g;
+
+	ns_start_sf(gv, d);
+	d->ns_ite = 0;
+	if (d->ns_n_dir0 == 0){
+		double G0 = ns_eval(gv, d, sf, g);
+		return (isnan(G0) || isinf(G0)) ? 103 : 3;
+	}
+	double G = ns_eval(gv, d, sf, g);
+	if (isnan(G) || isinf(G)){ return 103; }
+
+	while (ite < gv.ns_max_ite){
+		if (!ns_dew_newton(d, sf, g, dsf)){ break; }
+		int np = 0;
+		for (int i = 0; i < n; i++){
+			if (d->ns_sf_state[i] != 0){ continue; }
+			double lbi = ns_lb(d, i, eps_b);
+			if (dsf[i] > 0.0 && sf[i] - lbi <= fmax(1e-6*lbi, eps_b)){ d->ns_sf_state[i] = 2; np += 1; }
+		}
+		if (np > 0){ continue; }
+		ite += 1;
+		double dec = 0.0;
+		for (int i = 0; i < n; i++){ dec += g[i]*dsf[i]; }
+		if (dec < tdec){
+			double l1, l2;
+			ns_dew_mult(d, sf, g, &l1, &l2);
+			int    ib = -1;
+			double nb = -1e-8;
+			for (int i = 0; i < n; i++){
+				if (d->ns_sf_state[i] != 2){ continue; }
+				double nu = g[i] - l1 - l2*d->mat_phi[i];
+				if (nu < nb){ nb = nu; ib = i; }
+			}
+			if (ib >= 0 && n_rel < 2*n){
+				d->ns_sf_state[ib] = 0;
+				n_rel += 1;
+				continue;
+			}
+			conv = 1;
+			break;
+		}
+		double G1 = 0.0;
+		if (!ns_dew_mix(gv, d, sf, dsf, eps_b, G, &G1)){
+			double dl_min = 1.0;
+			for (int i = 0; i < n; i++){
+				if (d->ns_sf_state[i] != 0){ continue; }
+				if (dsf[i] > 0.0){
+					double dl = (sf[i] - ns_lb(d, i, eps_b))/dsf[i];
+					if (dl < dl_min){ dl_min = dl; }
+				}
+				else if (dsf[i] < 0.0){
+					double dl = (sf[i] - (d->ns_ub[i] - eps_b))/dsf[i];
+					if (dl < dl_min){ dl_min = dl; }
+				}
+			}
+			double scale = (dl_min <= 0.0) ? 0.0 : fmin(1.0, gv.ns_frac_bnd*dl_min);
+			double t     = 1.0;
+			int    ls    = 0;
+			for (int i = 0; i < n; i++){ d->ns_trial[i] = sf[i] - t*scale*dsf[i]; }
+			G1 = ns_eval(gv, d, d->ns_trial, lg);
+			while ((G1 > G - gv.ns_alpha*t*scale*dec || isnan(G1)) && ls < 60){
+				t  *= 0.5;
+				ls += 1;
+				for (int i = 0; i < n; i++){ d->ns_trial[i] = sf[i] - t*scale*dsf[i]; }
+				G1 = ns_eval(gv, d, d->ns_trial, lg);
+			}
+			if (isnan(G1)){ break; }
+			if (!(G1 < G)){
+				conv = (dec < 1e3*tdec);
+				break;
+			}
+		}
+		for (int i = 0; i < n; i++){ sf[i] = d->ns_trial[i]; }
+		G = (lg == NULL) ? ns_eval(gv, d, sf, g) : G1;
+		if (isnan(G) || isinf(G)){ break; }
+	}
+	int nf = 0;
+	for (int i = 0; i < n; i++){
+		if (d->ns_sf_state[i] == 2){ d->ns_sf_state[i] = 0; }
+		if (d->ns_sf_state[i] == 0){ nf += 1; }
+	}
+	d->ns_n_dir = nf;
+	d->ns_n_C   = 0;
+	d->ns_ite   = ite;
+	return conv ? 3 : 102;
+}
+
 static int ns_pcoord_ok(	SS_ref 				*d				){
 	int 	n_sf  = d->ns_nc;
 	int 	n_x   = d->n_xeos;
@@ -1310,6 +1788,7 @@ static int ns_init_phase_p(	global_variable 	 gv,
 static int ns_init_phase(	global_variable 	 gv,
 							SS_ref 				*d				){
 	if (d->ns_mode == 4){ return ns_init_phase_p(gv, d); }
+	if (d->ns_mode == 5){ return ns_init_phase_dew(gv, d); }
 	int 	n_sf   = d->ns_nc;
 	int 	n_x    = d->n_xeos;
 	int 	n_em   = d->n_em;
@@ -1517,6 +1996,16 @@ void TC_NS_init(			global_variable 	 gv,
 		d->ns_fd      = 0;
 		d->ns_absent  = 0;
 
+		if (SS_objective[iss] == obj_DEW){
+			if (d->n_em < 3 || d->n_xeos != d->n_em){ continue; }
+			d->ns_obj     = obj_DEW;
+			d->ns_p2x     = NULL;
+			d->ns_mode    = 5;
+			d->ns_nc      = d->n_em;
+			ns_alloc(gv, d);
+			d->ns_ok_init = 0;
+			continue;
+		}
 		if (strcmp(gv.SS_list[iss], "DEW") == 0 || d->n_em < 2 || d->n_sf < 1 || d->n_xeos > 16){ continue; }
 		if (SS_objective[iss] == NULL || P2X_read[iss] == NULL){ continue; }
 

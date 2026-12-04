@@ -358,11 +358,11 @@ all_dataset all_db = {
 	636,						/* Endmember default dataset number */
 	14,							/* number of oxides */
 	37,							/* number of pure phases */
-	67,							/* number of solution phases */
+	68,							/* number of solution phases */
 	{"SiO2"	,"Al2O3","CaO"	,"MgO"	,"FeO"	,"K2O"	,"Na2O"	,"TiO2"	,"O"	,"MnO"	,"Cr2O3","H2O"	,"CO2"	,"S"											},
 	{"q"	,"crst"	,"trd"	,"coe"	,"stv"	,"law"	,"ky"	,"sill"	,"and"	,"ru"	,"sph"	,"O2"	,"H2O"	,"ab"	,"zo"	,"cor"	,"pyr"	,"hem"	,"gph"	,"ne"	,"prl"	,"mpm"	,"pre"	,"any",
 	"qfm"	,"mw"	,"qif"	,"nno"	,"hm"	,"iw"	,"cco"	,"aH2O"	, "aO2"	,"aMgO"	,"aFeO"	,"aAl2O3"		,"aTiO2"											},
-	{"liq_S26"	,"liq_G16"	,"liq_W14"	,"liq_G25w"	,"fsp_H22"	,"fsp_H22op","g_W24"	,"g_W14"	,"g_H18"	,"g_T21"	,"opx_W24"	,"opx_W14"	,"opx_T21"	,"ol_H18"	,"ol_H11"	,
+	{"liq_S26"	,"liq_W24d"	,"liq_G16"	,"liq_W14"	,"liq_G25w"	,"fsp_H22"	,"fsp_H22op","g_W24"	,"g_W14"	,"g_H18"	,"g_T21"	,"opx_W24"	,"opx_W14"	,"opx_T21"	,"ol_H18"	,"ol_H11"	,
 	 "ilm_W24"	,"ilm_W00"	,"ilm_T21"	,"spl_T21"	,"spl_W02"	,"bi_G25"	,"bi_W14"	,"cd_G25"	,"cd_W14"	,"fl_G25"	,"fl_EF21"	,"fl_H03"	,
 	 "ep_H11"	,"ma_W14"	,"mu_W14"	,"sa_W14"	,"st_W14"	,"chl_W14"	,"ctd_W14"	,"sp_W02"	,"mt_W00"	,"ilmm_W14"	,"amp_G16"	,"dio_G16"	,"aug_G16"	,"abc_H11"	,
 	 "ta_EF21"	,"oamp_D12"	,"DEW_S24","cpx_W24"	,"cpx_T21"	,"fper"		,"lct_W24"	,"mel_W24"	,"nph_W24"	,"kals_W24"	,"br_E13"	,"ch_EF21"	,"atg_EF21"	,"spi_W02"	,"po_E10"	,
@@ -372,13 +372,13 @@ all_dataset all_db = {
 	 1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,
 	 1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,
 	 1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,1			,
-	 1			,1			,1			,1			,1											,1			,1			,1			,1			,1			,1},  // allow solvus?
-	{3543		,428		,3150		,2760		,231		,328		,542		,758		,10			,480		,1214		,1277		,964		,381		,11			,
+	 1			,1			,1			,1			,1											,1			,1			,1			,1			,1			,1			,1},  // allow solvus?
+	{3543		,4914		,428		,3150		,2760		,231		,328		,542		,758		,10			,480		,1214		,1277		,964		,381		,11			,
 	 299		,422		,231		,2060		,196		,567		,981		,121		,343		,10			,11			,12			,
 	 110		,1875		,1877		,230		,540		,2270		,216		,330		,87			,298		,1895		,174		,1503		,21			,
 	 223		,642		,5			,1994		,3758		,20			,21			,270		,167		,21			,11			,10			,489		,100		,10			,
 	 274		,352		,25			,231		,1430										,5156		,204		,4259		,537		,1649		,10},  // # of pseudocompound
-	{0.10		,0.15		,0.24		,0.15		,0.049		,0.09		,0.145		,0.049		,0.1		,0.19		,0.15		,0.249		,0.20		,0.098		,0.04		,
+	{0.10		,0.1		,0.15		,0.24		,0.15		,0.049		,0.09		,0.145		,0.049		,0.1		,0.19		,0.15		,0.249		,0.20		,0.098		,0.04		,
 	 0.10		,0.049		,0.09		,0.19		,0.04		,0.124		,0.125		,0.098		,0.049		,1.0		,0.001		,0.09		,
 	 0.049		,0.19		,0.19		,0.19		,0.099		,0.249		,0.19		,0.04		,0.025		,0.09		,0.15		,0.10		,0.10		,0.049		,
 	 0.19		,0.2		,1.0		,0.20		,0.20		,0.05		,0.049		,0.19		,0.149		,0.049		,0.1		,0.1		,0.19		,0.1		,0.1		,
@@ -1176,6 +1176,9 @@ global_variable global_variable_TC_init( 	global_variable  	 gv,
 	gv.b_PGE  = malloc ((gv.len_ox*3) 				* sizeof(double));			
 
 	gv.fn_nz_max = gv.len_ox*20;
+	for (int iss = 0; iss < gv.len_ss; iss++){
+		if (gv.SS_list[iss] != NULL && strncmp(gv.SS_list[iss], "DEW", 3) == 0){ gv.fn_nz_max += 2*gv.max_ss_size_cp; break; }
+	}
 	gv.fn_A    = malloc ((gv.fn_nz_max*gv.fn_nz_max) 	* sizeof(double));
 	gv.fn_b    = malloc ((gv.fn_nz_max) 				* sizeof(double));
 	gv.fn_ipiv = malloc ((gv.fn_nz_max) 				* sizeof(int)	);
@@ -1313,16 +1316,16 @@ global_variable global_variable_TC_init( 	global_variable  	 gv,
 
 	/* sets end-member dataset information */
 	if (gv.EM_dataset == 62){
-			gv.n_em_db 			= 260;
+			gv.n_em_db 			= 261;
 	}
 	else if (gv.EM_dataset == 633){
-			gv.n_em_db 			= 289;
+			gv.n_em_db 			= 290;
 	}
 	else if (gv.EM_dataset == 634){
-			gv.n_em_db 			= 291;
+			gv.n_em_db 			= 292;
 	}		
 	else if (gv.EM_dataset == 635){
-			gv.n_em_db 			= 291;
+			gv.n_em_db 			= 292;
 	}	
 	else if (gv.EM_dataset == 636){
 			gv.n_em_db 			= 291;

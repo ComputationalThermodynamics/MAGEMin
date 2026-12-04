@@ -3675,7 +3675,7 @@ SS_ref G_SS_mb_ep_function(SS_ref SS_ref_db, char* research_group, int EM_datase
     };
     
     SS_ref_db.bounds_ref[0][0] = 0.0+eps;  SS_ref_db.bounds_ref[0][1] = 1.0-eps;
-    SS_ref_db.bounds_ref[1][0] = 0.0+eps;  SS_ref_db.bounds_ref[1][1] = 0.5-eps;
+    SS_ref_db.bounds_ref[1][0] = -0.5+eps;  SS_ref_db.bounds_ref[1][1] = 0.5-eps;
 
 	if (z_b.bulk_rock[z_b.O_id] == 0.){ 	    //O			
 		SS_ref_db.z_em[1]          = 0.0;
@@ -4840,7 +4840,7 @@ SS_ref G_SS_mp_bi_function(SS_ref SS_ref_db, char* research_group, int EM_datase
     SS_ref_db.bounds_ref[2][0] = 0.0+eps;  SS_ref_db.bounds_ref[2][1] = 1.0-eps;
     SS_ref_db.bounds_ref[3][0] = 0.0+eps;  SS_ref_db.bounds_ref[3][1] = 1.0-eps;
     SS_ref_db.bounds_ref[4][0] = 0.0+eps;  SS_ref_db.bounds_ref[4][1] = 1.0-eps;
-    SS_ref_db.bounds_ref[5][0] = 0.0+eps;  SS_ref_db.bounds_ref[5][1] = 1.0-eps;
+    SS_ref_db.bounds_ref[5][0] = -1.0+eps;  SS_ref_db.bounds_ref[5][1] = 1.0-eps;
 
  	if (z_b.bulk_rock[z_b.TiO2_id] == 0.){ 					
 		SS_ref_db.z_em[4]          = 0.0;
@@ -5336,7 +5336,7 @@ SS_ref G_SS_mp_ep_function(SS_ref SS_ref_db, char* research_group, int EM_datase
     };
     
     SS_ref_db.bounds_ref[0][0] = 0.0+eps;  SS_ref_db.bounds_ref[0][1] = 1.0-eps;
-    SS_ref_db.bounds_ref[1][0] = 0.0+eps;  SS_ref_db.bounds_ref[1][1] = 0.5-eps;
+    SS_ref_db.bounds_ref[1][0] = -0.5+eps;  SS_ref_db.bounds_ref[1][1] = 0.5-eps;
 
 	if (z_b.bulk_rock[z_b.O_id] == 0.){ 					
 		SS_ref_db.bounds_ref[0][0] = 0.0; 
@@ -11459,7 +11459,7 @@ SS_ref G_SS_igaw_liq_function(SS_ref SS_ref_db, char* research_group, int EM_dat
    retrieve reference thermodynamic data for igad_liq
 */
 SS_ref G_SS_igad_liq_function(SS_ref SS_ref_db, char* research_group, int EM_dataset, int len_ox, bulk_info z_b, double eps){
-    strcpy(SS_ref_db.fName,"liq_S26");
+    strcpy(SS_ref_db.fName,"liq_W24d");
     int i, j;
     int n_em = SS_ref_db.n_em;
     
@@ -11664,20 +11664,20 @@ SS_ref G_SS_igad_liq_function(SS_ref SS_ref_db, char* research_group, int EM_dat
     										"ksL", 
     										"equilibrium"	);
     
-    SS_ref_db.gbase[0] 		= -0.076*SS_ref_db.P + 3.0*qL_eq.gb + 0.97;
-    SS_ref_db.gbase[1] 		= -0.246*SS_ref_db.P + corL_eq.gb + qL_eq.gb - 18.37;
-    SS_ref_db.gbase[2] 		= -0.047*SS_ref_db.P + woL_eq.gb - 1.26;
-    SS_ref_db.gbase[3] 		= -0.142*SS_ref_db.P + 2.0*foL_eq.gb + 13.24;
-    SS_ref_db.gbase[4] 		= -0.027*SS_ref_db.P + 2.0*faL_eq.gb + 12.57;
-    SS_ref_db.gbase[5] 		= -0.171*SS_ref_db.P - 0.007*SS_ref_db.T - 0.5*corL_eq.gb + neL_eq.gb - 0.5*qL_eq.gb + 49.09;
-    SS_ref_db.gbase[6] 		= 0.002*SS_ref_db.P + 0.5*hemL_eq.gb + 5.9;
-    SS_ref_db.gbase[7] 		= 0.19*SS_ref_db.P + 0.5*eskL_eq.gb + 23.51;
-    SS_ref_db.gbase[8] 		= -0.228*SS_ref_db.P + ruL_eq.gb + 3.29;
-    SS_ref_db.gbase[9] 		= 0.304*SS_ref_db.P - 0.025*SS_ref_db.T - 0.5*corL_eq.gb + ksL_eq.gb - 0.5*qL_eq.gb + 72.05;
-    SS_ref_db.gbase[10] 		= 0.022*SS_ref_db.P + corL_eq.gb + qL_eq.gb + woL_eq.gb - 48.24;
-    SS_ref_db.gbase[11] 		= -0.342*SS_ref_db.P - 0.032*SS_ref_db.T + neL_eq.gb + 2.0*qL_eq.gb + 18.29;
-    SS_ref_db.gbase[12] 		= -0.338*SS_ref_db.P + foL_eq.gb + qL_eq.gb - 13.17;
-    SS_ref_db.gbase[13] 		= -0.11*SS_ref_db.P - 0.02*SS_ref_db.T + ksL_eq.gb + 2.0*qL_eq.gb + 0.95;
+    SS_ref_db.gbase[0] 		= -0.076*z_b.P + 3.0*qL_eq.gb + 0.97;
+    SS_ref_db.gbase[1] 		= -0.246*z_b.P + corL_eq.gb + qL_eq.gb - 18.37;
+    SS_ref_db.gbase[2] 		= -0.047*z_b.P + woL_eq.gb - 1.26;
+    SS_ref_db.gbase[3] 		= -0.142*z_b.P + 2.0*foL_eq.gb + 13.24;
+    SS_ref_db.gbase[4] 		= -0.027*z_b.P + 2.0*faL_eq.gb + 12.57;
+    SS_ref_db.gbase[5] 		= -0.171*z_b.P - 0.007*z_b.T - 0.5*corL_eq.gb + neL_eq.gb - 0.5*qL_eq.gb + 49.09;
+    SS_ref_db.gbase[6] 		= 0.002*z_b.P + 0.5*hemL_eq.gb + 5.9;
+    SS_ref_db.gbase[7] 		= 0.19*z_b.P + 0.5*eskL_eq.gb + 23.51;
+    SS_ref_db.gbase[8] 		= -0.228*z_b.P + ruL_eq.gb + 3.29;
+    SS_ref_db.gbase[9] 		= 0.304*z_b.P - 0.025*z_b.T - 0.5*corL_eq.gb + ksL_eq.gb - 0.5*qL_eq.gb + 72.05;
+    SS_ref_db.gbase[10] 		= 0.022*z_b.P + corL_eq.gb + qL_eq.gb + woL_eq.gb - 48.24;
+    SS_ref_db.gbase[11] 		= -0.342*z_b.P - 0.032*z_b.T + neL_eq.gb + 2.0*qL_eq.gb + 18.29;
+    SS_ref_db.gbase[12] 		= -0.338*z_b.P + foL_eq.gb + qL_eq.gb - 13.17;
+    SS_ref_db.gbase[13] 		= -0.11*z_b.P - 0.02*z_b.T + ksL_eq.gb + 2.0*qL_eq.gb + 0.95;
     
     SS_ref_db.ElShearMod[0] 	= 3.0*qL_eq.ElShearMod;
     SS_ref_db.ElShearMod[1] 	= corL_eq.ElShearMod + qL_eq.ElShearMod;
@@ -11728,6 +11728,7 @@ SS_ref G_SS_igad_liq_function(SS_ref SS_ref_db, char* research_group, int EM_dat
     SS_ref_db.bounds_ref[10][0] = 0.0+eps;  SS_ref_db.bounds_ref[10][1] = 1.0-eps;
     SS_ref_db.bounds_ref[11][0] = 0.0+eps;  SS_ref_db.bounds_ref[11][1] = 1.0-eps;
     SS_ref_db.bounds_ref[12][0] = 0.0+eps;  SS_ref_db.bounds_ref[12][1] = 1.0-eps;
+    
     
 	if (z_b.bulk_rock[z_b.Cr2O3_id] == 0.){ 					
 		SS_ref_db.z_em[7]          = 0.0;
@@ -17010,7 +17011,7 @@ SS_ref G_SS_mpe_bi_function(SS_ref SS_ref_db, char* research_group, int EM_datas
     SS_ref_db.bounds_ref[2][0] = 0.0+eps;  SS_ref_db.bounds_ref[2][1] = 1.0-eps;
     SS_ref_db.bounds_ref[3][0] = 0.0+eps;  SS_ref_db.bounds_ref[3][1] = 1.0-eps;
     SS_ref_db.bounds_ref[4][0] = 0.0+eps;  SS_ref_db.bounds_ref[4][1] = 1.0-eps;
-    SS_ref_db.bounds_ref[5][0] = 0.0+eps;  SS_ref_db.bounds_ref[5][1] = 1.0-eps;
+    SS_ref_db.bounds_ref[5][0] = -1.0+eps;  SS_ref_db.bounds_ref[5][1] = 1.0-eps;
 
  	if (z_b.bulk_rock[z_b.TiO2_id] == 0.){ 					
 		SS_ref_db.z_em[4]          = 0.0;
@@ -17506,7 +17507,7 @@ SS_ref G_SS_mpe_ep_function(SS_ref SS_ref_db, char* research_group, int EM_datas
     };
     
     SS_ref_db.bounds_ref[0][0] = 0.0+eps;  SS_ref_db.bounds_ref[0][1] = 1.0-eps;
-    SS_ref_db.bounds_ref[1][0] = 0.0+eps;  SS_ref_db.bounds_ref[1][1] = 0.5-eps;
+    SS_ref_db.bounds_ref[1][0] = -0.5+eps;  SS_ref_db.bounds_ref[1][1] = 0.5-eps;
 
 	if (z_b.bulk_rock[z_b.O_id] == 0.){ 					
 		SS_ref_db.bounds_ref[0][0] = 0.0; 
@@ -22432,6 +22433,11 @@ SS_ref G_SS_all_EM_function(	global_variable 	 gv,
 				SS_ref_db.ss_flags[0]  = 0;
 			}
 			SS_ref_db  = G_SS_igaw_liq_function(SS_ref_db, gv.research_group, EM_dataset, gv.len_ox, z_b, eps);	}
+		else if (strcmp( name, "liq_W24d") == 0 ){
+			if ( T < gv.min_melt_T){
+				SS_ref_db.ss_flags[0]  = 0;
+			}
+			SS_ref_db  = G_SS_igad_liq_function(SS_ref_db, gv.research_group, EM_dataset, gv.len_ox, z_b, eps);	}
 		else if (strcmp( name, "bi_H26") == 0 ){
 			if (z_b.bulk_rock[gv.H2O_id] == 0. || z_b.bulk_rock[gv.K2O_id] == 0. || z_b.bulk_rock[gv.Al2O3_id] == 0.){
 				SS_ref_db.ss_flags[0]  = 0;

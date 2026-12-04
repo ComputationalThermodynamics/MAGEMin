@@ -27,6 +27,26 @@
 #define max_ox 15
 
 
+static int cork_critical_constants(const char *name, double *Tc, double *Pc){
+	if (strcmp(name, "H2") == 0){	*Tc = 41.2;		*Pc = 0.0211;	return 1;	}
+	if (strcmp(name, "CO") == 0){	*Tc = 132.9;	*Pc = 0.0350;	return 1;	}
+	if (strcmp(name, "CH4") == 0){	*Tc = 190.6;	*Pc = 0.0460;	return 1;	}
+	if (strcmp(name, "H2S") == 0){	*Tc = 373.4;	*Pc = 0.08963;	return 1;	}
+	return 0;
+}
+
+static double bragg_williams_god(	double q, double P, double T, double R,
+									double sfdh, double sfdhv, double sfw, double sfwv, double sfn, double sffac	){
+	double sod;
+	if (sffac < 0.){
+		sod = (((1. + sfn*q)*log((1. + sfn*q)/(sfn+1.)) + sfn*(1.-q)*log(sfn*(1.-q)/(sfn+1.)) - sffac*(sfn*(1.-q)*log((1.-q)/(sfn+1.)) + sfn*(sfn+q)*log((sfn+q)/(sfn+1.)) ))/(sfn+1.));
+	}
+	else {
+		sod = (sffac*((1.+sfn*q)*log((1. + sfn*q)/(sfn + 1.)) + sfn*(1. - q)*log((1. - q)/(sfn + 1.)) + sfn*(1. - q)*log(sfn*(1. - q)/(sfn + 1.)) + sfn*(sfn + q)*log((sfn + q)/(sfn + 1.))) / (sfn + 1.));
+	}
+	return sfdh + P*sfdhv + q*(sfw - sfdh + P*(sfwv - sfdhv)) - pow(q,2.0)*(sfw + P*sfwv) + R*T*sod;
+}
+
 PP_ref TC_G_EM_function(	int 		 EM_dataset, 
 							int 		 len_ox,
 							int         *id,
@@ -61,6 +81,8 @@ PP_ref TC_G_EM_function(	int 		 EM_dataset,
 	double tc 		= 0.0;
 	double kbar2bar = 1e3;
 	double RTlnf 	= 0.0;
+	double Tc_cork 	= 0.0;
+	double Pc_cork 	= 0.0;
 	double water_density_gcm3 = 0.0;		/** g/cm3, from the Pitzer & Sterner (1994) molar volume below; only set when name=="H2O" - used by G_DEW_function's solvent EOS (DEW2019) */
 	t0 				= 298.15;
 	p0 				= 0.001;
@@ -158,20 +180,9 @@ PP_ref TC_G_EM_function(	int 		 EM_dataset,
 			water_density_gcm3 = 18.015/vsub;		/** vsub in cm3/mol -> g/cm3 */
 		}
 	}
-	/**
-	 	here we use the CORK EOS to calculate G_O2 (see Holland & Powell, 1991) 
-		Critical Temperature and pressures are taken from Holland & Powell 1991 for H2
-	*/
-	else if(strcmp( name, "H2") == 0){
-		double Tc, Pc;
-		// if(strcmp( name, "O2") == 0){
-		// 	Tc     =  154.75;
-		// 	Pc     =  0.05;	
-		// }
-		// else{ //(strcmp( name, "H2") == 0){	
-			Tc     =  41.2;
-			Pc     =  0.0211;	
-		// }
+	else if(cork_critical_constants(name, &Tc_cork, &Pc_cork) == 1){
+		double Tc     = Tc_cork;
+		double Pc     = Pc_cork;
 
 		double a0 	  =  5.45963e-5;
 		double a1     = -8.63920e-6;
@@ -186,10 +197,10 @@ PP_ref TC_G_EM_function(	int 		 EM_dataset,
 		double c      = c0*Tc/pow(Pc,3.0/2.0) + c1/pow(Pc,3.0/2.0)*T;
 		double d      = d0*Tc/pow(Pc,2.0) + d1/pow(Pc,2.0)*T;
 
-		vterm 		  =(R*T/P + b - (a*R*sqrt(T))/((R*T+b*P)*(R*T + 2.0*b*P)) + c*sqrt(P) + d*P)/100.0; 
-        // RTlnf        = R*T*log(1000.0 * P) + b*P + a/(b*sqrt(T)) * (log(R*T + b*P) - log(R*T + 2.0*P*b)) + 2.0/3.0*c*P*sqrt(P) + d/2.0*P*P;
+		vterm 		  = 0.0;
+		RTlnf         = R*T*log(1000.0 * P) + b*P + a/(b*sqrt(T)) * (log(R*T + b*P) - log(R*T + 2.0*P*b)) + 2.0/3.0*c*P*sqrt(P) + d/2.0*P*P;
 	}
-    else if(strcmp( name, "O2") == 0){
+    else if(strcmp( name, "O2") == 0 || strcmp( name, "S2") == 0){
         vterm = 0.0;
     }
 	else {
@@ -239,43 +250,33 @@ PP_ref TC_G_EM_function(	int 		 EM_dataset,
 				god = sfdh + P*sfdhv + T*sod;
 			}
 			else if (strcmp( state, "equilibrium") == 0 ){
+				int    err,  k;
+				double yr, x1, x2;
+				double e      = 1e-12;
+				int maxiter   = 500;
 				if (sffac < 0.){
-					/* solve for volume at P, T */
-					int    err,  k;
-					double vsub, yr;
 					double data[] = {sfdh,P,sfdhv,sfw,T,sfwv,sfn,R,sffac};
-					double x1     = eps;
-					double x2     = 1.0-eps;
-					double e      = 1e-12;
-					int maxiter   = 500;
-					int mode      = 1;               /** Mode is used to send the right *data (see root_finding.c) */
-					
-					q             =  BrentRoots(x1,x2,data,e,mode,maxiter,&yr,&k,&err);
-					sod           = (((1. + sfn*q)*log((1. + sfn*q)/(sfn+1.)) + sfn*(1.-q)*log(sfn*(1.-q)/(sfn+1.)) - sffac*(sfn*(1.-q)*log((1.-q)/(sfn+1.)) + sfn*(sfn+q)*log((sfn+q)/(sfn+1.)) ))/(sfn+1.));
+					x1            = eps;
+					x2            = 1.0-eps;
+					q             = BrentRoots(x1,x2,data,e,1,maxiter,&yr,&k,&err);
 				}
 				else {
-					/* Test function to define min/max */
 					v = eps;
 					double v1 = ( sfdh + P*sfdhv + (sfw + P*sfwv)*(2.*v - 1.) + sffac*sfn/(sfn + 1.)*R*T * log(sfn*pow(1. - v,2.0)/((1. + sfn*v)*(sfn + v))) );
 					v = 1.0-eps;
 					double v2 = ( sfdh + P*sfdhv + (sfw + P*sfwv)*(2.*v - 1.) + sffac*sfn/(sfn + 1.)*R*T * log(sfn*pow(1. - v,2.0)/((1. + sfn*v)*(sfn + v))) );
-					
-					/* solve for volume at P, T */
-					double x1, x2;
-					int    err,  k;
-					double vsub, yr;
 					double data[] = {sfdh,P,sfdhv,sfw,sfwv,sffac,sfn,R,T};
-					
 					if (check_sign(v1, v2) == 1) {	x1     = eps;	x2     = 1.0 - eps;	}
 					else {							x1     = 0.;	x2     = 1.0 - eps;	}
-					
-					double e     = 1e-12;
-					int maxiter  = 500;
-					int mode     = 2;               /** Mode is used to send the right *data (see root_finding.c) */
-					q            =  BrentRoots(x1,x2,data,e,mode,maxiter,&yr,&k,&err);
-					sod          =  (sffac*((1.+sfn*q)*log((1. + sfn*q)/(sfn + 1.)) + sfn*(1. - q)*log((1. - q)/(sfn + 1.)) + sfn*(1. - q)*log(sfn*(1. - q)/(sfn + 1.)) + sfn*(sfn + q)*log((sfn + q)/(sfn + 1.))) / (sfn + 1.));
+					q             = BrentRoots(x1,x2,data,e,2,maxiter,&yr,&k,&err);
 				}
-				god              = sfdh + P*sfdhv + q*(sfw - sfdh + P*(sfwv - sfdhv)) - pow(q,2.0)*(sfw + P*sfwv) + R*T*sod;
+				double g_lo = bragg_williams_god(x1, P, T, R, sfdh, sfdhv, sfw, sfwv, sfn, sffac);
+				double g_hi = bragg_williams_god(x2, P, T, R, sfdh, sfdhv, sfw, sfwv, sfn, sffac);
+				god         = (g_lo <= g_hi) ? g_lo : g_hi;
+				if (err == 0){
+					double g_root = bragg_williams_god(q, P, T, R, sfdh, sfdhv, sfw, sfwv, sfn, sffac);
+					if (g_root < god){	god = g_root;	}
+				}
 			}
 			else {
 				printf("wrong state (HAS TO BE: ordered, disordered or equilibrium)");

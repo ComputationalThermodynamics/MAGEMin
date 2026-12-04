@@ -19,7 +19,7 @@ using DataFrames, Dates, CSV, SpecialFunctions
 const VecOrMat          = Union{Nothing, AbstractVector{Float64}, AbstractVector{<:AbstractVector{Float64}}}
 const available_TC_ds   = [62,633,634,635,636]
 
-export  anhydrous_renormalization, retrieve_solution_phase_information, print_phase_info, remove_phases, select_phases, ds62_placeholder_phases, ds62_placeholder_warning, DS62_PLACEHOLDER_SS, exclude_DEW_species, get_ss_from_mineral, mineral_classification,
+export  anhydrous_renormalization, retrieve_solution_phase_information, print_phase_info, remove_phases, select_phases, ds62_placeholder_phases, ds62_placeholder_warning, DS62_PLACEHOLDER_SS, ksL_placeholder_phases, ksL_placeholder_warning, KSL_PLACEHOLDER_SS, exclude_DEW_species, get_ss_from_mineral, mineral_classification,
         init_MAGEMin, allocate_output,finalize_MAGEMin, point_wise_minimization, 
         get_all_stable_phases, convertBulk4MAGEMin, use_predefined_bulk_rock, define_bulk_rock, create_output,
         print_info, create_gmin_struct, pwm_init, pwm_run, p2x_convert, pc_convert, lm_convert,
@@ -1310,7 +1310,7 @@ end
 
 print_phase_info(dtb::String; level::Int64=0) = print_phase_info(retrieve_solution_phase_information(dtb); level=level)
 
-const DS62_PLACEHOLDER_SS = ["liq_S26", "liq_G25w", "fl_G25"]
+const DS62_PLACEHOLDER_SS = ["liq_S26", "liq_G25w", "fl_G25", "liq_W24d"]
 
 """
     ds62_placeholder_phases(dtb, dataset, active_ss)
@@ -1355,19 +1355,76 @@ ds62_placeholder_warning(phases::AbstractVector{<:AbstractString}) =
 const _ds62_placeholder_warned = Set{Vector{String}}()
 const _ds62_placeholder_lock   = ReentrantLock()
 
+const KSL_PLACEHOLDER_SS = Dict("all" => "liq_W24d", "igad" => "liq")
+
+"""
+    ksL_placeholder_phases(dtb, dataset, active_ss)
+
+    Solution phases of `active_ss` that rely on the liquid end-member `ksL`, which only
+    ds636 provides. With any other dataset, ds636 placeholder values are used for `ksL`.
+    Returns an empty vector for dataset ds636 or for databases without such a phase.
+
+    Parameters
+    ----------
+    dtb : String
+        Database acronym.
+    dataset : Integer
+        End-member dataset (62, 633, 634, 635, 636).
+    active_ss : AbstractVector{<:AbstractString}
+        Names of the active solution phases.
+
+    Returns
+    -------
+    phases : Vector{String}
+        Active phases whose results are not thermodynamically consistent with `dataset`.
+"""
+function ksL_placeholder_phases(    dtb         :: String,
+                                    dataset     :: Integer,
+                                    active_ss   :: AbstractVector{<:AbstractString})
+    (dataset != 636 && haskey(KSL_PLACEHOLDER_SS, dtb)) || return String[]
+    ph = KSL_PLACEHOLDER_SS[dtb]
+    return ph in active_ss ? [ph] : String[]
+end
+
+"""
+    ksL_placeholder_warning(phases, dataset)
+
+    Warning message for the phases returned by `ksL_placeholder_phases`.
+"""
+ksL_placeholder_warning(phases::AbstractVector{<:AbstractString}, dataset::Integer) =
+    "Solution phase(s) $(join(phases, ", ")) active with dataset ds$(dataset). " *
+    "This model relies on the liquid end-member ksL, which is only available in ds636; " *
+    "ds636 placeholder values are used for it, so results involving this phase are not thermodynamically consistent. " *
+    "Deactivate it, or use dataset ds636."
+
+const _KSL_DB_NAMES = Dict(8 => "all", 3 => "igad")
+
+function _warn_once(key, msg)
+    first_time = lock(_ds62_placeholder_lock) do
+        key in _ds62_placeholder_warned && return false
+        push!(_ds62_placeholder_warned, key)
+        return true
+    end
+    first_time && @warn msg
+    return nothing
+end
+
 function warn_ds62_placeholder_phases(gv, rm_list)
-    (gv.EM_database == 8 && gv.EM_dataset == 62) || return nothing
+    unsafe_string(gv.research_group) == "tc" || return nothing
+    ds62 = gv.EM_database == 8 && gv.EM_dataset == 62
+    ksL  = gv.EM_dataset != 636 && haskey(_KSL_DB_NAMES, gv.EM_database)
+    (ds62 || ksL) || return nothing
     ss_names = unsafe_string.(unsafe_wrap(Vector{Ptr{Cchar}}, gv.SS_list, gv.len_ss))
     removed  = isnothing(rm_list) ? Int64[] : filter(>(0), rm_list)
     active   = [ss_names[i] for i in eachindex(ss_names) if !(i in removed)]
-    phases   = ds62_placeholder_phases("all", 62, active)
-    isempty(phases) && return nothing
-    first_time = lock(_ds62_placeholder_lock) do
-        phases in _ds62_placeholder_warned && return false
-        push!(_ds62_placeholder_warned, phases)
-        return true
+    if ds62
+        phases = ds62_placeholder_phases("all", 62, active)
+        isempty(phases) || _warn_once(phases, ds62_placeholder_warning(phases))
     end
-    first_time && @warn ds62_placeholder_warning(phases)
+    if ksL
+        phases = ksL_placeholder_phases(_KSL_DB_NAMES[gv.EM_database], gv.EM_dataset, active)
+        isempty(phases) || _warn_once(["ksL", string(gv.EM_dataset), phases...], ksL_placeholder_warning(phases, gv.EM_dataset))
+    end
     return nothing
 end
 

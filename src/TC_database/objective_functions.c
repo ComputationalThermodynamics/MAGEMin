@@ -16366,7 +16366,7 @@ double obj_DEW(unsigned n, const double *x, double *grad, void *SS_ref_db) {
     d->df      = G;
 
     if (grad){
-        for (int i = 0; i < (int)n; i++){ grad[i] = 0.0; }   /* never called with grad != NULL: DEW's equilibrium is solved by DEW_aq_min_iterative (NLopt_opt_DEW_function), not NLopt */
+        for (int i = 0; i < (int)n; i++){ grad[i] = isfinite(mu[i]) ? mu[i] : 0.0; }
     }
 
     return d->df;
@@ -17286,6 +17286,8 @@ void TC_all_P2X_init(	            P2X_type 			*P2X_read,
 			P2X_read[iss]  = p2x_mpe_scp; 		}
 		else if (strcmp( gv.SS_list[iss], "liq_H26") == 0){
 			P2X_read[iss]  = p2x_igaw_liq;	}
+		else if (strcmp( gv.SS_list[iss], "liq_W24d") == 0){
+			P2X_read[iss]  = p2x_igad_liq;	}
 		else if (strcmp( gv.SS_list[iss], "bi_H26") == 0){
 			P2X_read[iss]  = p2x_ig_bi;	}
 		else if (strcmp( gv.SS_list[iss], "amp_H26") == 0){
@@ -18017,6 +18019,8 @@ void TC_all_objective_init_function(	obj_type 			*SS_objective,
 			SS_objective[iss]  = obj_mpe_scp; 		}
 		else if (strcmp( gv.SS_list[iss], "liq_H26") == 0){
 			SS_objective[iss]  = obj_igaw_liq;	}
+		else if (strcmp( gv.SS_list[iss], "liq_W24d") == 0){
+			SS_objective[iss]  = obj_igad_liq;	}
 		else if (strcmp( gv.SS_list[iss], "bi_H26") == 0){
 			SS_objective[iss]  = obj_ig_bi;	}
 		else if (strcmp( gv.SS_list[iss], "amp_H26") == 0){
@@ -18738,6 +18742,8 @@ void TC_all_PC_init(	                PC_type 			*PC_read,
 			PC_read[iss]  = obj_mpe_scp; 		}
 		else if (strcmp( gv.SS_list[iss], "liq_H26") == 0){
 			PC_read[iss]  = obj_igaw_liq;	}
+		else if (strcmp( gv.SS_list[iss], "liq_W24d") == 0){
+			PC_read[iss]  = obj_igad_liq;	}
 		else if (strcmp( gv.SS_list[iss], "bi_H26") == 0){
 			PC_read[iss]  = obj_ig_bi;	}
 		else if (strcmp( gv.SS_list[iss], "amp_H26") == 0){

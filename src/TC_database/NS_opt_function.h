@@ -37,6 +37,8 @@ double ns_eval(						global_variable 	 gv,
 									const double 		*sf,
 									double 				*grad			);
 
+void NS_dew_hess_terms(SS_ref *d, const double *sf, double *u, double *c);
+
 SS_ref NS_opt_function(				global_variable 	 gv,
 									SS_ref 				 SS_ref_db		);
 int ns_project_x(					global_variable 	 gv,

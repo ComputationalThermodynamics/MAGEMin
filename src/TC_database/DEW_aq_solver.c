@@ -34,6 +34,28 @@
    printf were always meant to have. */
 _Thread_local long DEW_stat_picard_passes  = 0;
 _Thread_local long DEW_stat_residual_evals = 0;
+#define DEW_A_ION 3.72
+#define DEW_BDOT  0.03
+
+void DEW_act( double I, double Sm, double Ag, double Bg, double *lng, double *lnaw, double *Lam_out, double *sig_out ){
+    const double Mw = 18.01528/1000.0, a_i = DEW_A_ION, b = DEW_BDOT, L10 = log(10.0);
+    double sI  = sqrt(fmax(I, 0.0));
+    double Lam = 1.0 + a_i*Bg*sI;
+    double Gam = -log10(1.0 + Mw*Sm);
+    for (int z = 0; z < 5; z++){ lng[z] = L10*(-Ag*(double)(z*z)*sI/Lam + Gam + b*(double)(z*z)*I); }
+    double sigma = (I > 1e-8) ? 3.0/(pow(a_i*Bg, 3.0)*pow(I, 1.5))*(Lam - 1.0/Lam - 2.0*log(Lam)) : 1.0;
+    double SG    = (Mw*Sm > 1e-8) ? Gam/Mw : -Sm/L10;
+    *lnaw = L10*Mw*(SG - b*I*I + (2.0/3.0)*Ag*I*sI*sigma);
+    if (Lam_out != NULL){ *Lam_out = Lam; }
+    if (sig_out != NULL){ *sig_out = sigma; }
+}
+
+double DEW_phi2( double Is, double Ag, double Bg ){
+    double sI  = sqrt(fmax(Is, 1e-300));
+    double Lam = 1.0 + DEW_A_ION*Bg*sI;
+    return 2.0*log(10.0)*(-Ag/(2.0*sI*Lam*Lam) + DEW_BDOT);
+}
+
 void DEW_stat_reset(void){ DEW_stat_picard_passes = 0; DEW_stat_residual_evals = 0; }
 
 /**
@@ -484,8 +506,6 @@ void DEW_aq_min_iterative(     AQ_data     *AQ,
     double Pbar = P * 1000.0;
 
     double Mw  = 18.01528/1000.0;      /* kg/mol */
-    double a_i = 3.72;                  /* Angstrom, fixed ion-size parameter (Truesdell-Jones), shared by every species */
-    double b   = 0.03;                  /* B-dot parameter */
 
     double Ag = DEW_Agamma(T, Pbar, AQ->rho_w);
     double Bg = DEW_Bgamma(T, Pbar, AQ->rho_w);
@@ -539,28 +559,19 @@ void DEW_aq_min_iterative(     AQ_data     *AQ,
         for (i = 0; i < n_sp; i++){ S->sum_m += S->m[i]; }
 
         S->Gamma  = -log10(1.0 + Mw*S->sum_m);
-        S->I_str      = 0.5*sum_m_charged;
-        S->Lambda = 1.0 + a_i*Bg*sqrt(S->I_str);
-
+        S->I_str  = 0.5*sum_m_charged;
+        double lng_c[5], lnaw_c;
+        DEW_act(S->I_str, S->sum_m, Ag, Bg, lng_c, &lnaw_c, &S->Lambda, &S->sigma);
         if (S->sum_m > 0.0){
-
-            S->sigma  = (S->I_str > 1e-8) ? 3.0/(pow(a_i,3.0)*pow(Bg,3.0)*pow(S->I_str,1.5)) * (S->Lambda - 1.0/S->Lambda - 2.0*log(S->Lambda)) : 1.0;
-            double Gamma_over_Mw_sum_m = (Mw*S->sum_m > 1e-8) ? S->Gamma/(Mw*S->sum_m) : -1.0/log(10.0);
-            S->coef   = -log(10.0) * ( Gamma_over_Mw_sum_m - b*S->I_str/2.0 + sum_m_charged*Ag*(sqrt(S->I_str*S->sigma))/(3.0*S->sum_m) );
-            S->a_coef = exp( fmax(fmin(-S->sum_m*S->coef / (1.0/Mw), 700.0), -700.0) );
+            S->coef   = -lnaw_c/(S->sum_m*Mw);
+            S->a_coef = exp(fmax(fmin(lnaw_c, 700.0), -700.0));
         }
         else{
-
             S->sigma  = 1.0;
             S->coef   = 0.0;
             S->a_coef = 1.0;
         }
-
-        for (i = 0; i < 5; i++){
-            double z_i = (double)i;
-            double term1 = -Ag*z_i*z_i*sqrt(S->I_str)/S->Lambda;
-            S->gamma_e[i] = pow(10.0, fmax(fmin(term1 + S->Gamma + b*S->I_str, 300.0), -300.0));
-        }
+        for (i = 0; i < 5; i++){ S->gamma_e[i] = exp(fmax(fmin(lng_c[i], 300.0*log(10.0)), -300.0*log(10.0))); }
 
         S->sum_charged_p = 0.0;
         S->sum_charged_m = 0.0;
@@ -699,8 +710,6 @@ void DEW_aq_min_iterative_mixed(   AQ_data     *AQ,
     double Pbar = P * 1000.0;
 
     double Mw  = 18.01528/1000.0;      /* kg/mol */
-    double a_i = 3.72;                  /* Angstrom, fixed ion-size parameter (Truesdell-Jones), shared by every species */
-    double b   = 0.03;                  /* B-dot parameter */
 
     double Ag = DEW_Agamma(T, Pbar, AQ->rho_w);
     double Bg = DEW_Bgamma(T, Pbar, AQ->rho_w);
@@ -766,26 +775,19 @@ void DEW_aq_min_iterative_mixed(   AQ_data     *AQ,
         for (i = 0; i < n_sp; i++){ S->sum_m += S->m[i]; }
 
         S->Gamma  = -log10(1.0 + Mw*S->sum_m);
-        S->I_str      = 0.5*sum_m_charged;
-        S->Lambda = 1.0 + a_i*Bg*sqrt(S->I_str);
-
+        S->I_str  = 0.5*sum_m_charged;
+        double lng_c[5], lnaw_c;
+        DEW_act(S->I_str, S->sum_m, Ag, Bg, lng_c, &lnaw_c, &S->Lambda, &S->sigma);
         if (S->sum_m > 0.0){
-            S->sigma  = (S->I_str > 1e-8) ? 3.0/(pow(a_i,3.0)*pow(Bg,3.0)*pow(S->I_str,1.5)) * (S->Lambda - 1.0/S->Lambda - 2.0*log(S->Lambda)) : 1.0;
-            double Gamma_over_Mw_sum_m = (Mw*S->sum_m > 1e-8) ? S->Gamma/(Mw*S->sum_m) : -1.0/log(10.0);
-            S->coef   = -log(10.0) * ( Gamma_over_Mw_sum_m - b*S->I_str/2.0 + sum_m_charged*Ag*(sqrt(S->I_str*S->sigma))/(3.0*S->sum_m) );
-            S->a_coef = exp( fmax(fmin(-S->sum_m*S->coef / (1.0/Mw), 700.0), -700.0) );
+            S->coef   = -lnaw_c/(S->sum_m*Mw);
+            S->a_coef = exp(fmax(fmin(lnaw_c, 700.0), -700.0));
         }
         else{
             S->sigma  = 1.0;
             S->coef   = 0.0;
             S->a_coef = 1.0;
         }
-
-        for (i = 0; i < 5; i++){
-            double z_i = (double)i;
-            double term1 = -Ag*z_i*z_i*sqrt(S->I_str)/S->Lambda;
-            S->gamma_e[i] = pow(10.0, fmax(fmin(term1 + S->Gamma + b*S->I_str, 300.0), -300.0));
-        }
+        for (i = 0; i < 5; i++){ S->gamma_e[i] = exp(fmax(fmin(lng_c[i], 300.0*log(10.0)), -300.0*log(10.0))); }
 
         S->sum_charged_p = 0.0;
         S->sum_charged_m = 0.0;
@@ -872,14 +874,7 @@ void DEW_aq_min_iterative_mixed(   AQ_data     *AQ,
 }
 
 static void DEW_nt_act( double I, double Sm, double Ag, double Bg, double *lng, double *lnaw ){
-    const double Mw = 18.01528/1000.0, a_i = 3.72, b = 0.03, L10 = log(10.0);
-    double sI  = sqrt(fmax(I, 0.0));
-    double Lam = 1.0 + a_i*Bg*sI;
-    double Gam = -log10(1.0 + Mw*Sm);
-    for (int z = 0; z < 5; z++){ lng[z] = L10*(-Ag*(double)(z*z)*sI/Lam + Gam + b*I); }
-    double sigma = (I > 1e-8) ? 3.0/(pow(a_i*Bg, 3.0)*pow(I, 1.5))*(Lam - 1.0/Lam - 2.0*log(Lam)) : 1.0;
-    double SG    = (Mw*Sm > 1e-8) ? Gam/Mw : -Sm/L10;
-    *lnaw = L10*Mw*(SG - b*I*Sm/2.0 + (2.0/3.0)*Ag*I*sqrt(I*sigma));
+    DEW_act(I, Sm, Ag, Bg, lng, lnaw, NULL, NULL);
 }
 
 static double DEW_nt_resid( int n_sp, const double *y, double muH, const double *base, const double *cw,
@@ -922,7 +917,7 @@ static void DEW_aq_min_newton(  AQ_data     *AQ,
     int len_ox = AQ->len_ox;
     int id_H2O = AQ->id_H2O;
     double Pbar = P*1000.0, RT = R*T;
-    double Mw  = 18.01528/1000.0, Omega = 1.0/Mw, a_i = 3.72, b = 0.03;
+    double Mw  = 18.01528/1000.0, Omega = 1.0/Mw;
     double Ag  = DEW_Agamma(T, Pbar, AQ->rho_w);
     double Bg  = DEW_Bgamma(T, Pbar, AQ->rho_w);
 
@@ -1061,8 +1056,7 @@ static void DEW_aq_min_newton(  AQ_data     *AQ,
     S->sum_m  = Sm;
     S->I_str  = I;
     S->Gamma  = -log10(1.0 + Mw*Sm);
-    S->Lambda = 1.0 + a_i*Bg*sqrt(I);
-    S->sigma  = (I > 1e-8) ? 3.0/(pow(a_i,3.0)*pow(Bg,3.0)*pow(I,1.5))*(S->Lambda - 1.0/S->Lambda - 2.0*log(S->Lambda)) : 1.0;
+    { double lg_t[5], la_t; DEW_act(I, Sm, Ag, Bg, lg_t, &la_t, &S->Lambda, &S->sigma); }
     S->a_coef = exp(fmax(fmin(lnaw, 700.0), -700.0));
     S->coef   = (Sm > 0.0) ? -lnaw/(Sm*Mw) : 0.0;
     for (int z = 0; z < 5; z++){ S->gamma_e[z] = exp(fmax(fmin(lng[z], 690.0), -690.0)); }
@@ -1115,8 +1109,6 @@ void DEW_aq_activity_state(        AQ_data      *AQ,
     double Pbar = P * 1000.0;
 
     double Mw  = 18.01528/1000.0;
-    double a_i = 3.72;
-    double b   = 0.03;
     double Omega = 1.0/Mw;
 
     double Ag = DEW_Agamma(T, Pbar, AQ->rho_w);
@@ -1132,27 +1124,11 @@ void DEW_aq_activity_state(        AQ_data      *AQ,
         sum_m         += m[i];
     }
 
-    double Gamma  = -log10(1.0 + Mw*sum_m);
     double I_str  = 0.5*sum_m_charged;
-    double Lambda = 1.0 + a_i*Bg*sqrt(I_str);
-    double sigma, coef, a_coef;
-    if (sum_m > 0.0){
-        sigma  = (I_str > 1e-8) ? 3.0/(pow(a_i,3.0)*pow(Bg,3.0)*pow(I_str,1.5)) * (Lambda - 1.0/Lambda - 2.0*log(Lambda)) : 1.0;
-        double Gamma_over_Mw_sum_m = (Mw*sum_m > 1e-8) ? Gamma/(Mw*sum_m) : -1.0/log(10.0);
-        coef   = -log(10.0) * ( Gamma_over_Mw_sum_m - b*I_str/2.0 + sum_m_charged*Ag*(sqrt(I_str*sigma))/(3.0*sum_m) );
-        a_coef = exp( fmax(fmin(-sum_m*coef / (1.0/Mw), 700.0), -700.0) );
-    }
-    else{
-        sigma  = 1.0;
-        coef   = 0.0;
-        a_coef = 1.0;
-    }
-
-    for (int i = 0; i < 5; i++){
-        double z_i = (double)i;
-        double term1 = -Ag*z_i*z_i*sqrt(I_str)/Lambda;
-        gamma_e[i] = pow(10.0, fmax(fmin(term1 + Gamma + b*I_str, 300.0), -300.0));
-    }
+    double lng_c[5], lnaw_c;
+    DEW_act(I_str, sum_m, Ag, Bg, lng_c, &lnaw_c, NULL, NULL);
+    double a_coef = (sum_m > 0.0) ? exp(fmax(fmin(lnaw_c, 700.0), -700.0)) : 1.0;
+    for (int i = 0; i < 5; i++){ gamma_e[i] = exp(fmax(fmin(lng_c[i], 300.0*log(10.0)), -300.0*log(10.0))); }
 
     *a_coef_out = a_coef;
 }

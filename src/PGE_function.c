@@ -1764,6 +1764,37 @@ static int fn_system(				global_variable 	 gv,
 			A[(cn + q)*nz + r4 + jj] =  c[ox];
 		}
 		if (drop[q]){ A[(cn + q)*nz + r2 + q] = 1.0; }
+		if (d->ns_mode == 5){
+			double RTq = d->R*d->T, cdw, ud[nc], vd[k > 0 ? k : 1];
+			NS_dew_hess_terms(d, sq, ud, &cdw);
+			for (int kk = 0; kk < k; kk++){
+				double a = 0.0;
+				for (int i = 0; i < nc; i++){ a += Nq[i*k + kk]*ud[i]; }
+				vd[kk] = a;
+			}
+			for (int kk = 0; kk < k; kk++){
+				int cy = m + off_y[q] + kk;
+				for (int ll = 0; ll < k; ll++){
+					double a = cdw*vd[kk]*vd[ll];
+					for (int i = 0; i < nc; i++){
+						if (sq[i] > 0.0){ a += Nq[i*k + kk]*(RTq/sq[i])*Nq[i*k + ll]; }
+					}
+					A[cy*nz + off_y[q] + ll] += a;
+				}
+				double gd = 0.0;
+				for (int i = 0; i < nc; i++){ gd += Nq[i*k + kk]*g[i]; }
+				A[cy*nz + r2 + q] = gd;
+				for (int jj = 0; jj < m; jj++){
+					int    ox = z_b.nzEl_array[jj];
+					double dc = 0.0;
+					for (int i = 0; i < nc; i++){ dc += Nq[i*k + kk]*d->Comp[i][ox]*d->z_em[i]; }
+					dc *= d->factor;
+					A[cy*nz + r4 + jj] 		 =  n[q]*dc;
+					A[jj*nz + off_y[q] + kk] = -dc;
+				}
+			}
+			continue;
+		}
 		for (int kk = 0; kk < k; kk++){
 			double h  = fn_step(d, sq, Nq, k, kk, FN_H);
 			int    cy = m + off_y[q] + kk;
@@ -1913,7 +1944,7 @@ static void fn_restore_ss(			global_variable 	 gv,
 static int fn_prepolish(			global_variable 	 gv,
 									SS_ref 				*d,
 									double 				*x				){
-	if (d->ns_ok != 1 || d->ns_fd != 0){ return 0; }
+	if (d->ns_ok != 1 || d->ns_fd != 0 || (d->ns_mode == 5 && gv.ss_solver == 0)){ return 0; }
 	int 	n_x = d->n_xeos;
 	double 	x0[n_x];
 	for (int j = 0; j < n_x; j++){ x0[j] = x[j]; }
@@ -2229,7 +2260,7 @@ static global_variable fn_run(		bulk_info 	 		 z_b,
 	for (int i = 0; i < gv.len_cp; i++){
 		if (cp[i].ss_flags[1] != 1){ continue; }
 		SS_ref *d = &SS_ref_db[cp[i].id];
-		if (n_ph >= gv.len_ox || d->ns_ok != 1 || d->ns_fd != 0){ return gv; }
+		if (n_ph >= gv.len_ox || d->ns_ok != 1 || d->ns_fd != 0 || (d->ns_mode == 5 && gv.ss_solver == 0)){ return gv; }
 		ph_cp[n_ph]     = i;
 		off_d[n_ph + 1] = off_d[n_ph] + d->ns_n_dir0;
 		off_s[n_ph + 1] = off_s[n_ph] + d->ns_nc;
@@ -2324,13 +2355,13 @@ static global_variable fn_run(		bulk_info 	 		 z_b,
 			}
 			d->ns_obj(d->n_xeos, x, NULL, d);
 			double  sp  = 1.0;
-			if (d->ns_mode == 4){
+			if (d->ns_mode == 4 || d->ns_mode == 5){
 				sp = 0.0;
 				for (int i = 0; i < d->n_em; i++){ sp += d->p[i]; }
 				if (!(sp > 0.0)){ sp = 1.0; }
 			}
 			for (int i = 0; i < nc; i++){
-				r[i] = ((d->ns_mode == 3 || d->ns_mode == 4) ? ((i < d->n_em) ? d->p[i]/sp : 0.0) : d->sf[i]) - d->ns_sf0[i];
+				r[i] = ((d->ns_mode == 3 || d->ns_mode == 4 || d->ns_mode == 5) ? ((i < d->n_em) ? d->p[i]/sp : 0.0) : d->sf[i]) - d->ns_sf0[i];
 			}
 			for (int kk = 0; kk < k0; kk++){
 				z[kk] = 0.0;
@@ -2619,10 +2650,11 @@ static global_variable fn_run(		bulk_info 	 		 z_b,
 			for (int j = 0; j < d->n_xeos; j++){
 				double lo = d->bounds_ref[j][0];
 				double hi = d->bounds_ref[j][1];
-				if (d->ns_mode == 4 && hi - lo > 1e-14){
+				if ((d->ns_mode == 4 || d->ns_mode == 5) && hi - lo > 1e-14){
 					if (fabs(lo) <= 2.0*gv.bnd_val){ lo = 0.0; }
 					if (fabs(hi - 1.0) <= 2.0*gv.bnd_val){ hi = 1.0; }
 				}
+				if (d->ns_n_dir0 == 0 && d->ns_mode != 4 && hi - lo <= 1e-14){ d->ns_x[j] = lo; }
 				if (d->ns_x[j] < lo - FN_X_TOL || d->ns_x[j] > hi + FN_X_TOL){ ok = 0; }
 				xs[off_x[q] + j] = fmin(fmax(d->ns_x[j], lo), hi);
 			}

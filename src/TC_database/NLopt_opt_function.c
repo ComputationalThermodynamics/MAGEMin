@@ -9921,6 +9921,7 @@ SS_ref NLopt_opt_DEW_function(global_variable gv, SS_ref SS_ref_db){
                 AQ_shim.rho_w, S.I_str, S.sum_m, S.a_coef, S.z_res);
     }
 
+    if (S.converged && DEW_XW_MIN > 0.0 && S.x[n_sp] < DEW_XW_MIN){ S.converged = 0; }
     SS_ref_db.status = S.converged ? 3 : -1;
 
     if (!S.converged){
@@ -14132,6 +14133,8 @@ void TC_all_NLopt_opt_init(	        NLopt_type 			*NLopt_opt,
 			NLopt_opt[iss]  = NLopt_opt_mpe_scp_function; 		}
 		else if (strcmp( gv.SS_list[iss], "liq_H26") == 0){
 			NLopt_opt[iss]  = NLopt_opt_igaw_liq_function;	}
+		else if (strcmp( gv.SS_list[iss], "liq_W24d") == 0){
+			NLopt_opt[iss]  = NLopt_opt_igad_liq_function;	}
 		else if (strcmp( gv.SS_list[iss], "bi_H26") == 0){
 			NLopt_opt[iss]  = NLopt_opt_ig_bi_function;	}
 		else if (strcmp( gv.SS_list[iss], "amp_H26") == 0){

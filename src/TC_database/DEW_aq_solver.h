@@ -165,6 +165,12 @@ int  DEW_aq_min_warmstart(         AQ_data      *AQ,
                                     const double *x_warm,
                                     int           algorithm      );
 
+void DEW_act( double Is, double Sm, double Ag, double Bg, double *lng, double *lnaw, double *Lam_out, double *sig_out );
+
+#define DEW_XW_MIN 0.0
+
+double DEW_phi2( double Is, double Ag, double Bg );
+
 void DEW_aq_evaluate(              AQ_data      *AQ,
                                     const double *x,
                                     double        R,
